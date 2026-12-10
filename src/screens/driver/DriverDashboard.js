@@ -1,14 +1,149 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { Alert, View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { colors, typography, spacing, borderRadius } from '../../theme/theme';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useAuth } from '../../context/AuthContext';
+import { API_URL } from '../../config/api.config';
 
 export default function DriverDashboard({ navigation }) {
-  const { user, logout } = useAuth();
+  const { user, token, logout } = useAuth();
+  const [activeRequest, setActiveRequest] = useState(null);
+  const [latestCompletedRequest, setLatestCompletedRequest] = useState(null);
+  const [requestsLoading, setRequestsLoading] = useState(true);
+  const [requestLoadError, setRequestLoadError] = useState('');
+  const [chatNotice, setChatNotice] = useState('');
+
+  useFocusEffect(
+    useCallback(() => {
+      let isCurrent = true;
+
+      const fetchDriverRequests = async () => {
+        setRequestsLoading(true);
+        setRequestLoadError('');
+
+        if (!token) {
+          setActiveRequest(null);
+          setLatestCompletedRequest(null);
+          setRequestsLoading(false);
+          return;
+        }
+
+        try {
+          const response = await fetch(`${API_URL}/requests/driver`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.message || 'Unable to load your service requests.');
+          }
+
+          const requests = Array.isArray(data.requests) ? data.requests : [];
+          const selectedRequest = requests.find((request) =>
+            ['PENDING', 'ACCEPTED', 'IN_PROGRESS'].includes(
+              String(request.status || '').toUpperCase()
+            )
+          ) || requests[0] || null;
+          const completedRequest = requests.find(
+            (request) => String(request.status || '').toUpperCase() === 'COMPLETED'
+          ) || null;
+
+          if (isCurrent) {
+            setActiveRequest(selectedRequest);
+            setLatestCompletedRequest(completedRequest);
+          }
+        } catch (error) {
+          if (isCurrent) {
+            setActiveRequest(null);
+            setLatestCompletedRequest(null);
+            setRequestLoadError(error.message || 'Unable to load your service requests.');
+          }
+        } finally {
+          if (isCurrent) setRequestsLoading(false);
+        }
+      };
+
+      fetchDriverRequests();
+      return () => {
+        isCurrent = false;
+      };
+    }, [token])
+  );
+
+  const openChat = () => {
+    if (requestsLoading) {
+      setChatNotice('Loading your service request. Please try again in a moment.');
+      return;
+    }
+
+    if (!activeRequest) {
+      setChatNotice(
+        requestLoadError || 'Please create a service request before opening chat.'
+      );
+      return;
+    }
+
+    const requestId = activeRequest.id || activeRequest._id;
+    if (!requestId) {
+      setChatNotice('This service request is missing its ID. Please try again.');
+      return;
+    }
+
+    setChatNotice('');
+    navigation.navigate('Chat', {
+      requestId,
+      recipientName: activeRequest.mechanicName,
+      request: activeRequest,
+    });
+  };
+
+  const getRequestId = (request) => request?.id || request?._id;
+  const openLiveTracking = () => {
+    const requestId = getRequestId(activeRequest);
+    if (!requestId) {
+      const message = requestsLoading
+        ? 'Loading your service request. Please try again in a moment.'
+        : requestLoadError || 'Create a service request before opening live tracking.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(message);
+      else Alert.alert('Live tracking unavailable', message);
+      return;
+    }
+    navigation.navigate('LiveTracking', { requestId });
+  };
+
+  const openLatestFeedback = () => {
+    const requestId = getRequestId(latestCompletedRequest);
+    const mechanicId = latestCompletedRequest?.mechanicId;
+    if (!requestId || !mechanicId) {
+      const message = requestsLoading
+        ? 'Loading your completed requests. Please try again in a moment.'
+        : 'There is no completed service with an assigned mechanic to review yet.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(message);
+      else Alert.alert('No completed service', message);
+      return;
+    }
+    navigation.navigate('Feedback', {
+      requestId,
+      mechanicId,
+      mechanicName: latestCompletedRequest.mechanicName,
+      request: latestCompletedRequest,
+    });
+  };
+
+  const requestStatus = String(activeRequest?.status || '').toUpperCase();
+  const isActiveRequest = ['PENDING', 'ACCEPTED', 'IN_PROGRESS'].includes(requestStatus);
+  const mechanicLabel = activeRequest?.mechanicName
+    || (requestStatus === 'PENDING' ? 'Finding a mechanic...' : 'Not assigned');
+  const statusLabel = {
+    PENDING: 'Waiting for a mechanic',
+    ACCEPTED: 'Mechanic accepted the request',
+    IN_PROGRESS: 'Service in progress',
+    COMPLETED: 'Service completed',
+    CANCELLED: 'Request cancelled',
+  }[requestStatus] || (requestsLoading ? 'Loading request status...' : 'No active request');
 
   return (
     <ScreenWrapper useSafeArea={true}>
@@ -32,20 +167,22 @@ export default function DriverDashboard({ navigation }) {
               <View style={styles.pulseDot} />
               <View style={styles.pulseRing} />
             </View>
-            <Text style={styles.activeCardTitle}>Active Rescue Request</Text>
+            <Text style={styles.activeCardTitle}>
+              {isActiveRequest || !activeRequest ? 'Active Rescue Request' : 'Latest Rescue Request'}
+            </Text>
           </View>
 
           <View style={styles.trackerDetails}>
             <View style={styles.trackerRow}>
               <Ionicons name="construct-outline" size={18} color={colors.primary} />
               <Text style={styles.trackerText}>
-                Mechanic: <Text style={styles.boldText}>Mike's Auto Repair</Text>
+                Mechanic: <Text style={styles.boldText}>{activeRequest ? mechanicLabel : 'No mechanic assigned'}</Text>
               </Text>
             </View>
             <View style={styles.trackerRow}>
               <Ionicons name="time-outline" size={18} color="#10B981" />
               <Text style={styles.trackerText}>
-                Status: <Text style={[styles.boldText, { color: '#10B981' }]}>On the way (ETA 5 mins)</Text>
+                Status: <Text style={[styles.boldText, { color: '#10B981' }]}>{statusLabel}</Text>
               </Text>
             </View>
           </View>
@@ -53,7 +190,7 @@ export default function DriverDashboard({ navigation }) {
           <View style={styles.activeActionsRow}>
             <TouchableOpacity
               style={[styles.actionBtnSecondary, { marginRight: 10 }]}
-              onPress={() => navigation.navigate('Chat')}
+              onPress={openChat}
               activeOpacity={0.8}
             >
               <Ionicons name="chatbubble-ellipses" size={18} color={colors.primary} style={{ marginRight: 6 }} />
@@ -62,13 +199,18 @@ export default function DriverDashboard({ navigation }) {
 
             <TouchableOpacity
               style={styles.actionBtnPrimary}
-              onPress={() => navigation.navigate('LiveTracking')}
+              onPress={openLiveTracking}
               activeOpacity={0.8}
             >
               <Ionicons name="map" size={18} color="#FFF" style={{ marginRight: 6 }} />
               <Text style={styles.actionBtnPrimaryText}>Live Map</Text>
             </TouchableOpacity>
           </View>
+          {!!chatNotice && (
+            <Text accessibilityRole="alert" style={styles.chatNotice}>
+              {chatNotice}
+            </Text>
+          )}
         </Card>
 
         {/* Services Dispatch Section */}
@@ -146,7 +288,17 @@ export default function DriverDashboard({ navigation }) {
             <TouchableOpacity
               key={idx}
               style={styles.moduleCard}
-              onPress={() => navigation.navigate(mod.target)}
+              onPress={() => {
+                if (mod.target === 'Chat') {
+                  openChat();
+                } else if (mod.target === 'LiveTracking') {
+                  openLiveTracking();
+                } else if (mod.target === 'Feedback') {
+                  openLatestFeedback();
+                } else {
+                  navigation.navigate(mod.target);
+                }
+              }}
               activeOpacity={0.7}
             >
               <View style={[styles.moduleIconWrapper, { backgroundColor: mod.color + '15' }]}>
@@ -271,6 +423,12 @@ const styles = StyleSheet.create({
   activeActionsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  chatNotice: {
+    color: '#FCA5A5',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 10,
   },
   actionBtnPrimary: {
     flex: 1,

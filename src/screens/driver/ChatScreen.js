@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,25 +8,22 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
-  Animated,
   Alert,
   Image,
+  ActivityIndicator,
 } from 'react-native';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { colors, typography, spacing, borderRadius } from '../../theme/theme';
+import { API_URL } from '../../config/api.config';
 import { useAuth } from '../../context/AuthContext';
-
-const API_URL = Platform.select({
-  android: 'http://10.0.2.2:5000/api',
-  ios: 'http://localhost:5000/api',
-  default: 'http://localhost:5000/api'
-});
+import { useSocket } from '../../context/SocketContext';
 
 // Format timestamp to short time string
 const formatTime = (iso) => {
   const d = new Date(iso);
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime())
+    ? ''
+    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
 // Individual message bubble
@@ -53,7 +50,7 @@ function MessageBubble({ message, isMe, senderName, recipientImage }) {
           </Text>
           {isMe && (
             <Ionicons
-              name={message.isRead ? 'checkmark-done' : 'checkmark'}
+              name={message.pending ? 'time-outline' : message.isRead ? 'checkmark-done' : 'checkmark'}
               size={12}
               color="rgba(255,255,255,0.6)"
               style={{ marginLeft: 4 }}
@@ -108,6 +105,7 @@ const bubbleStyles = StyleSheet.create({
 
 export default function ChatScreen({ route, navigation }) {
   const { user, userRole, token } = useAuth();
+  const { startCall, joinRequest } = useSocket();
   const routeParams = route?.params || {};
   const request = routeParams.request || routeParams.requestData || {};
   const requestId = routeParams.requestId || request.id || request._id;
@@ -158,12 +156,18 @@ export default function ChatScreen({ route, navigation }) {
 
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
+  const [loadingMessages, setLoadingMessages] = useState(Boolean(requestId));
   const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState('');
   const [isListening, setIsListening] = useState(false);
 
   const flatListRef = useRef(null);
   const inputRef = useRef(null);
   const recognitionRef = useRef(null);
+
+  useEffect(() => {
+    if (requestId) joinRequest(requestId);
+  }, [joinRequest, requestId]);
 
   const scrollToBottom = () => {
     setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
@@ -173,32 +177,80 @@ export default function ChatScreen({ route, navigation }) {
     scrollToBottom();
   }, [messages]);
 
-  useEffect(() => {
+  const fetchMessages = useCallback(async ({ silent = false } = {}) => {
     if (!requestId || !token) {
       setMessages([]);
-      return undefined;
+      setLoadingMessages(false);
+      return;
     }
 
-    let active = true;
-    fetch(`${API_URL}/chat/${encodeURIComponent(requestId)}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.message || 'Unable to load chat messages.');
-        return data;
-      })
-      .then((data) => {
-        if (active && Array.isArray(data.messages)) setMessages(data.messages);
-      })
-      .catch((error) => {
-        if (active) console.error('Failed to load chat messages:', error);
-      });
+    if (!silent) {
+      setLoadingMessages(true);
+    }
 
-    return () => {
-      active = false;
-    };
+    try {
+      const response = await fetch(`${API_URL}/chat/${encodeURIComponent(requestId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || 'Unable to load chat messages.');
+      }
+      setChatError('');
+      if (Array.isArray(data.messages)) {
+        const hasUnreadIncomingMessages = data.messages.some(
+          (message) => !message.isRead && message.senderId !== user?.id
+        );
+        setMessages((prev) => {
+          const pendingLocal = prev.filter((msg) => msg.pending);
+          return [...data.messages, ...pendingLocal];
+        });
+
+        if (hasUnreadIncomingMessages) {
+          try {
+            const readResponse = await fetch(
+              `${API_URL}/chat/${encodeURIComponent(requestId)}/read`,
+              {
+                method: 'PATCH',
+                headers: { Authorization: `Bearer ${token}` },
+              }
+            );
+            const readData = await readResponse.json().catch(() => ({}));
+            if (!readResponse.ok) {
+              throw new Error(readData.message || 'Unable to mark messages as read.');
+            }
+
+            setMessages((currentMessages) =>
+              currentMessages.map((message) =>
+                message.senderId !== user?.id ? { ...message, isRead: true } : message
+              )
+            );
+          } catch (error) {
+            setChatError(error.message || 'Unable to mark messages as read.');
+          }
+        }
+      }
+    } catch (error) {
+      if (!silent) {
+        setChatError(error.message || 'Unable to load messages. Check your connection.');
+      }
+    } finally {
+      if (!silent) {
+        setLoadingMessages(false);
+      }
+    }
   }, [requestId, token]);
+
+  useEffect(() => {
+    fetchMessages();
+    if (!requestId || !token) return undefined;
+
+    const intervalId = setInterval(() => {
+      fetchMessages({ silent: true });
+    }, 4000);
+
+    return () => clearInterval(intervalId);
+  }, [fetchMessages, requestId, token]);
 
   useEffect(() => {
     return () => {
@@ -250,20 +302,27 @@ export default function ChatScreen({ route, navigation }) {
     const text = inputText.trim();
     if (!text || sending) return;
     if (!requestId) {
-      Alert.alert('Chat unavailable', 'Open chat from a service request to send a message.');
+      setChatError('Open chat from a service request to send a message.');
+      return;
+    }
+    if (!token) {
+      setChatError('You must be signed in to send messages.');
       return;
     }
 
+    const tempId = 'local-' + Date.now();
     const optimisticMsg = {
-      id: 'local-' + Date.now(),
+      id: tempId,
       requestId,
       senderId: user?.id || 'local-user',
       senderRole: currentRole,
       text,
       createdAt: new Date().toISOString(),
       isRead: false,
+      pending: true,
     };
 
+    setChatError('');
     setMessages((prev) => [...prev, optimisticMsg]);
     setInputText('');
     setSending(true);
@@ -277,12 +336,44 @@ export default function ChatScreen({ route, navigation }) {
         },
         body: JSON.stringify({ requestId, text }),
       });
-      // If backend is unreachable (demo mode), message already showing
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || 'Failed to send message.');
+      }
+
+      const savedMsg = data.chatMessage || (
+        data.message && typeof data.message === 'object' ? data.message : null
+      );
+      if (savedMsg) {
+        setMessages((prev) => prev.map((msg) => (msg.id === tempId ? savedMsg : msg)));
+      } else {
+        setMessages((prev) =>
+          prev.map((msg) => (msg.id === tempId ? { ...msg, pending: false } : msg))
+        );
+      }
     } catch (error) {
-      // Optimistic UI — message stays visible even if request fails
+      setMessages((prev) => prev.filter((msg) => msg.id !== tempId));
+      setInputText(text);
+      const errMsg = error.message || 'Unable to send message. Check your connection and try again.';
+      setChatError(errMsg);
+      Alert.alert('Message Not Sent', errMsg);
     } finally {
       setSending(false);
     }
+  };
+
+  const callRecipient = () => {
+    const targetUserId = currentRole === 'DRIVER'
+      ? recipient.id || recipient._id || request.mechanicId || request.mechanic?.id
+      : recipient.id || recipient._id || request.driverId || request.driver?.id;
+    const result = startCall(requestId, targetUserId, recipientName);
+    if (!result.success) {
+      setChatError(result.message);
+      if (Platform.OS !== 'web') Alert.alert('Call unavailable', result.message);
+      return;
+    }
+    navigation.navigate('Call');
   };
 
   const quickReplies = ['On my way!', 'Thank you 🙏', 'How long?', 'I am here'];
@@ -313,10 +404,26 @@ export default function ChatScreen({ route, navigation }) {
             </Text>
           </View>
         </View>
-        <TouchableOpacity style={styles.callBtn} activeOpacity={0.8}>
+        <TouchableOpacity
+          style={styles.callBtn}
+          onPress={callRecipient}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel={`Call ${recipientName}`}
+        >
           <Ionicons name="call" size={20} color="#10B981" />
         </TouchableOpacity>
       </View>
+
+      {!!chatError && (
+        <View style={styles.errorBanner}>
+          <Ionicons name="alert-circle-outline" size={18} color="#FCA5A5" />
+          <Text style={styles.errorBannerText}>{chatError}</Text>
+          <TouchableOpacity onPress={() => fetchMessages()} style={styles.retryChip}>
+            <Text style={styles.retryChipText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -324,35 +431,41 @@ export default function ChatScreen({ route, navigation }) {
         keyboardVerticalOffset={0}
       >
         {/* Messages */}
-        <FlatList
-          ref={flatListRef}
-          data={messages}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.messageList}
-          showsVerticalScrollIndicator={false}
-          onLayout={scrollToBottom}
-          renderItem={({ item }) => {
-            const isMe = item.senderRole
-              ? item.senderRole.toUpperCase() === currentRole
-              : item.senderId === (user?.id || 'local-user');
-            return (
-              <MessageBubble
-                message={item}
-                isMe={isMe}
-                senderName={isMe ? ownName || 'You' : recipientName}
-                recipientImage={isMe ? null : recipientImage}
-              />
-            );
-          }}
-          ListEmptyComponent={
-            <View style={styles.emptyChat}>
-              <Ionicons name="chatbubbles-outline" size={48} color="#334155" />
-              <Text style={styles.emptyChatText}>
-                {requestId ? 'No messages yet. Say hi!' : 'Open chat from a service request to start a conversation.'}
-              </Text>
-            </View>
-          }
-        />
+        {loadingMessages ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color="#F97316" />
+          </View>
+        ) : (
+          <FlatList
+            ref={flatListRef}
+            data={messages}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.messageList}
+            showsVerticalScrollIndicator={false}
+            onLayout={scrollToBottom}
+            renderItem={({ item }) => {
+              const isMe = item.senderRole
+                ? item.senderRole.toUpperCase() === currentRole
+                : item.senderId === (user?.id || 'local-user');
+              return (
+                <MessageBubble
+                  message={item}
+                  isMe={isMe}
+                  senderName={isMe ? ownName || 'You' : recipientName}
+                  recipientImage={isMe ? null : recipientImage}
+                />
+              );
+            }}
+            ListEmptyComponent={
+              <View style={styles.emptyChat}>
+                <Ionicons name="chatbubbles-outline" size={48} color="#334155" />
+                <Text style={styles.emptyChatText}>
+                  {requestId ? 'No messages yet. Say hi!' : 'Open chat from a service request to start a conversation.'}
+                </Text>
+              </View>
+            }
+          />
+        )}
 
         {/* Quick Replies */}
         <View style={styles.quickRepliesRow}>
@@ -400,7 +513,11 @@ export default function ChatScreen({ route, navigation }) {
             disabled={!inputText.trim() || sending}
             activeOpacity={0.8}
           >
-            <Ionicons name="send" size={20} color="#FFF" />
+            {sending ? (
+              <ActivityIndicator size="small" color="#FFF" />
+            ) : (
+              <Ionicons name="send" size={20} color="#FFF" />
+            )}
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -461,6 +578,37 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(16,185,129,0.2)',
   },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(239, 68, 68, 0.16)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(239, 68, 68, 0.35)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  errorBannerText: {
+    flex: 1,
+    color: '#FCA5A5',
+    fontSize: 12,
+  },
+  retryChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.25)',
+  },
+  retryChipText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   messageList: {
     padding: 16,
     paddingBottom: 8,
@@ -473,6 +621,7 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontSize: 14,
     marginTop: 12,
+    textAlign: 'center',
   },
   quickRepliesRow: {
     flexDirection: 'row',

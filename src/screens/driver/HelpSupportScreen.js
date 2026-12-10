@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, TextInput, Linking,
+  TouchableOpacity, TextInput, Linking, ActivityIndicator, Alert,
 } from 'react-native';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import { Header } from '../../components/Header';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { API_URL } from '../../config/api.config';
+import { useAuth } from '../../context/AuthContext';
 
 const FAQS = [
   {
@@ -80,11 +82,14 @@ const FAQ_CATEGORIES = [
 ];
 
 export default function HelpSupportScreen({ navigation }) {
+  const { token, user } = useAuth();
   const [expandedFaq, setExpandedFaq] = useState(null);
+  const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [faqSearch, setFaqSearch] = useState('');
   const [faqCategory, setFaqCategory] = useState('All');
-  const [messageFeedback, setMessageFeedback] = useState('');
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
 
   const filteredFaqs = useMemo(() => {
     const query = faqSearch.trim().toLowerCase();
@@ -95,21 +100,67 @@ export default function HelpSupportScreen({ navigation }) {
     });
   }, [faqCategory, faqSearch]);
 
-  const sendMessage = () => {
-    if (!message.trim()) {
-      setMessageFeedback('Please enter a message before continuing.');
+  const sendMessage = async () => {
+    const trimmedMessage = message.trim();
+    const trimmedSubject = subject.trim() || 'Driver Support Inquiry';
+
+    if (!trimmedMessage) {
+      setFeedback({ type: 'error', text: 'Please enter a message before sending.' });
       return;
     }
-    setMessageFeedback(
-      'Your message is ready, but has not been sent. Support messaging is not connected yet.'
-    );
+
+    if (!token) {
+      setFeedback({ type: 'error', text: 'You must be signed in to submit a support ticket.' });
+      return;
+    }
+
+    setSending(true);
+    setFeedback({ type: '', text: '' });
+
+    try {
+      const response = await fetch(`${API_URL}/support`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          subject: trimmedSubject,
+          message: trimmedMessage,
+          description: trimmedMessage,
+          category: faqCategory !== 'All' ? faqCategory : 'General',
+          userName: user?.fullName || '',
+          userEmail: user?.email || '',
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || 'Failed to submit support ticket.');
+      }
+
+      const ticketId = data.ticket?.id || data.id;
+      const successMsg = ticketId
+        ? `Support ticket #${ticketId} submitted. Our team will review it shortly.`
+        : 'Your message has been sent to RoadRescue Support.';
+
+      setSubject('');
+      setMessage('');
+      setFeedback({ type: 'success', text: successMsg });
+      Alert.alert('Message Sent', successMsg);
+    } catch (error) {
+      const errMsg = error.message || 'Unable to send message. Please check your connection and try again.';
+      setFeedback({ type: 'error', text: errMsg });
+    } finally {
+      setSending(false);
+    }
   };
 
   const contactOptions = [
-    { icon: 'call-outline',           color: '#10B981', label: 'Call Support',    sub: '+92 311 ROAD RESCUE', onPress: () => Linking.openURL('tel:+923111234567') },
-    { icon: 'mail-outline',           color: '#3B82F6', label: 'Email Us',        sub: 'support@roadrescue.pk', onPress: () => Linking.openURL('mailto:support@roadrescue.pk') },
-    { icon: 'logo-whatsapp',          color: '#25D366', label: 'WhatsApp',        sub: 'Chat instantly',        onPress: () => Linking.openURL('https://wa.me/923111234567') },
-    { icon: 'globe-outline',          color: '#8B5CF6', label: 'Visit Website',   sub: 'roadrescue.pk',         onPress: () => Linking.openURL('https://roadrescue.pk') },
+    { icon: 'call-outline',  color: '#10B981', label: 'Call Support',  sub: '+92 311 ROAD RESCUE', onPress: () => Linking.openURL('tel:+923111234567') },
+    { icon: 'mail-outline',  color: '#3B82F6', label: 'Email Us',      sub: 'support@roadrescue.pk', onPress: () => Linking.openURL('mailto:support@roadrescue.pk') },
+    { icon: 'logo-whatsapp', color: '#25D366', label: 'WhatsApp',      sub: 'Chat instantly',        onPress: () => Linking.openURL('https://wa.me/923111234567') },
+    { icon: 'globe-outline', color: '#8B5CF6', label: 'Visit Website', sub: 'roadrescue.pk',         onPress: () => Linking.openURL('https://roadrescue.pk') },
   ];
 
   return (
@@ -238,6 +289,17 @@ export default function HelpSupportScreen({ navigation }) {
         {/* Send Message */}
         <Text style={styles.sectionTitle}>Send Us a Message</Text>
         <TextInput
+          style={styles.subjectInput}
+          placeholder="Subject (optional)"
+          placeholderTextColor="#475569"
+          value={subject}
+          accessibilityLabel="Support subject"
+          onChangeText={(text) => {
+            setSubject(text);
+            if (feedback.text) setFeedback({ type: '', text: '' });
+          }}
+        />
+        <TextInput
           style={styles.messageInput}
           placeholder="Describe your issue..."
           placeholderTextColor="#475569"
@@ -248,22 +310,35 @@ export default function HelpSupportScreen({ navigation }) {
           accessibilityLabel="Support message"
           onChangeText={(text) => {
             setMessage(text);
-            if (messageFeedback) setMessageFeedback('');
+            if (feedback.text) setFeedback({ type: '', text: '' });
           }}
         />
-        {messageFeedback ? (
-          <Text accessibilityRole="alert" style={styles.messageFeedback}>
-            {messageFeedback}
+        {feedback.text ? (
+          <Text
+            accessibilityRole="alert"
+            style={[
+              styles.messageFeedback,
+              feedback.type === 'error' ? styles.feedbackError : styles.feedbackSuccess,
+            ]}
+          >
+            {feedback.text}
           </Text>
         ) : null}
         <TouchableOpacity
-          style={styles.sendBtn}
+          style={[styles.sendBtn, sending && styles.sendBtnDisabled]}
           onPress={sendMessage}
+          disabled={sending}
           activeOpacity={0.85}
           accessibilityRole="button"
         >
-          <Ionicons name="send" size={17} color="#FFF" style={{ marginRight: 8 }} />
-          <Text style={styles.sendBtnTxt}>Send Message</Text>
+          {sending ? (
+            <ActivityIndicator size="small" color="#FFF" />
+          ) : (
+            <>
+              <Ionicons name="send" size={17} color="#FFF" style={{ marginRight: 8 }} />
+              <Text style={styles.sendBtnTxt}>Send Message</Text>
+            </>
+          )}
         </TouchableOpacity>
 
         {/* App Version */}
@@ -308,9 +383,13 @@ const styles = StyleSheet.create({
   faqA: { color: '#94A3B8', fontSize: 13, lineHeight: 20, marginTop: 10 },
   noFaqs: { color: '#94A3B8', fontSize: 13, textAlign: 'center', paddingVertical: 20 },
 
+  subjectInput: { backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 14, paddingVertical: 12, color: '#F8FAFC', fontSize: 14, marginBottom: 10 },
   messageInput: { backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', padding: 14, color: '#F8FAFC', fontSize: 14, minHeight: 110, marginBottom: 12 },
-  messageFeedback: { color: '#93C5FD', fontSize: 13, lineHeight: 19, marginBottom: 12 },
+  messageFeedback: { fontSize: 13, lineHeight: 19, marginBottom: 12 },
+  feedbackSuccess: { color: '#34D399' },
+  feedbackError: { color: '#F87171' },
   sendBtn: { flexDirection: 'row', backgroundColor: '#F97316', borderRadius: 14, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', marginBottom: 24, shadowColor: '#F97316', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
+  sendBtnDisabled: { opacity: 0.65 },
   sendBtnTxt: { color: '#FFF', fontSize: 15, fontWeight: '700' },
 
   version: { color: '#334155', fontSize: 12, textAlign: 'center' },

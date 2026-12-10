@@ -10,6 +10,7 @@ export const assertSecureWebApi = () => {
 
   const localHosts = ['localhost', '127.0.0.1', '[::1]'];
   const localWebOrigin = typeof window !== 'undefined'
+    && typeof window.location?.hostname === 'string'
     && localHosts.includes(window.location.hostname);
   const localApi = localHosts.includes(api.hostname);
   if (api.protocol !== 'https:' && !(localWebOrigin && localApi)) {

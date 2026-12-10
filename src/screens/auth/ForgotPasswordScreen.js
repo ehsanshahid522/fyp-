@@ -19,12 +19,6 @@ export default function ForgotPasswordScreen({ navigation }) {
       setError('Enter a valid phone number. Pakistani mobile numbers can use +92 or start with 03.');
       return;
     }
-    // Set to true to allow demo on all platforms. Original code preserved.
-    const DEMO_MODE = true;
-    if (!DEMO_MODE && Platform.OS !== 'web') {
-      setError('Phone-based recovery is currently available on Web only.');
-      return;
-    }
     setError('');
     navigation.navigate('OtpVerification', {
       mode: 'recovery',

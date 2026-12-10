@@ -24,7 +24,7 @@ const userSchema = new mongoose.Schema({
     default: () => Date.now().toString()
   },
   fullName: { type: String, required: true },
-  email: { type: String, required: true, unique: true, lowercase: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   phone: { type: String, required: true },
   firebaseUid: { type: String, unique: true, sparse: true, default: undefined },
   firebasePhone: { type: String, unique: true, sparse: true, default: undefined },
@@ -39,6 +39,12 @@ const userSchema = new mongoose.Schema({
     policeCert: { type: String, default: null },
     uploadedAt: { type: String, default: null }
   },
+  faceVerified: { type: Boolean, default: false },
+  livenessScore: { type: Number, default: null },
+  faceVerifiedAt: { type: String, default: null },
+  biometricMatchScore: { type: Number, default: null },
+  biometricMatchStatus: { type: String, enum: ['MATCH', 'NO_MATCH'], default: null },
+  biometricCheckedAt: { type: String, default: null },
   vehicles: [vehicleSchema],
   isAvailable: { type: Boolean, default: true },
   walletBalance: { type: Number, default: 0 },
@@ -50,11 +56,11 @@ const userSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Configure JSON and Object transforms to return "id" to the client
 userSchema.set('toJSON', {
   transform: (doc, ret) => {
     delete ret._id;
     delete ret.__v;
+    delete ret.password;
     delete ret.firebaseUid;
     delete ret.firebasePhone;
     return ret;

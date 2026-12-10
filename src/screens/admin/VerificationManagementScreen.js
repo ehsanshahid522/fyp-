@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, Platform,
   RefreshControl, ActivityIndicator, Alert, Image, Modal, ScrollView
 } from 'react-native';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
@@ -16,7 +16,7 @@ const DOCUMENT_LABELS = {
   workshopPics: 'Workshop Photo',
 };
 
-const getAvailableDocuments = (documents) => {
+const getAvailableDocuments = (documents, mechanicId) => {
   if (!documents) return [];
 
   const entries = Array.isArray(documents)
@@ -31,18 +31,75 @@ const getAvailableDocuments = (documents) => {
       const uri = typeof document === 'string'
         ? document
         : document.url || document.uri || document.path;
-      const previewUri = typeof uri === 'string' && /^(https?:\/\/|file:\/\/|data:image\/)/i.test(uri)
-        ? uri
-        : null;
+      const isStoredFile = typeof uri === 'string'
+        && /^[A-Za-z0-9_-]+-(cnicFront|cnicBack|workshopPics|policeCert)-\d+-[a-f0-9]{16}\.(jpg|png|webp|pdf)$/i.test(uri);
+      const previewUri = isStoredFile
+        ? `${API_URL}/admin/users/${encodeURIComponent(mechanicId)}/documents/${encodeURIComponent(key)}${key === 'workshopPics' ? `/${index}` : ''}`
+        : typeof uri === 'string' && /^(https?:\/\/|file:\/\/|data:image\/)/i.test(uri)
+          ? uri
+          : null;
 
       return {
         key: `${key}-${index}`,
         title: DOCUMENT_LABELS[key] || key,
         previewUri,
+        isImage: isStoredFile
+          ? /\.(jpe?g|png|webp)$/i.test(uri)
+          : typeof previewUri === 'string' && !/\.pdf(?:$|[?#])/i.test(previewUri),
+        requiresAuth: isStoredFile,
       };
     });
   });
 };
+
+function PrivateDocumentImage({ uri, token, requiresAuth }) {
+  const [webUri, setWebUri] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !requiresAuth) return undefined;
+    let active = true;
+    let objectUrl;
+
+    fetch(uri, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Document request failed (${response.status}).`);
+        return response.blob();
+      })
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (active) setWebUri(objectUrl);
+        else URL.revokeObjectURL(objectUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [uri, token, requiresAuth]);
+
+  if (failed) {
+    return <Text style={styles.documentUnavailable}>Document preview could not be loaded.</Text>;
+  }
+  if (Platform.OS === 'web' && requiresAuth && !webUri) {
+    return <ActivityIndicator size="small" color={colors.primary} />;
+  }
+
+  return (
+    <Image
+      source={{
+        uri: Platform.OS === 'web' && requiresAuth ? webUri : uri,
+        ...(requiresAuth && Platform.OS !== 'web' ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      }}
+      style={styles.docImage}
+      resizeMode="cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 export default function VerificationManagementScreen() {
   const { token: userToken } = useAuth();
@@ -134,7 +191,7 @@ export default function VerificationManagementScreen() {
     const status = String(item.verificationStatus || 'PENDING').toUpperCase();
     const isPending = status === 'PENDING';
     const isApproved = status === 'APPROVED';
-    const documents = getAvailableDocuments(item.documents);
+    const documents = getAvailableDocuments(item.documents, item.id);
 
     return (
       <TouchableOpacity
@@ -172,6 +229,19 @@ export default function VerificationManagementScreen() {
           </Text>
           <Text style={styles.detailBtnText}>View Details →</Text>
         </View>
+        {!!item.biometricMatchStatus && (
+          <View style={[
+            styles.biometricBadge,
+            item.biometricMatchStatus === 'MATCH' ? styles.biometricMatch : styles.biometricNoMatch,
+          ]}>
+            <Text style={styles.biometricBadgeText}>
+              {item.biometricMatchStatus === 'MATCH' ? 'CNIC–Selfie AI Match' : 'AI Match Not Confirmed'}
+              {Number.isFinite(Number(item.biometricMatchScore))
+                ? ` · ${Number(item.biometricMatchScore).toFixed(1)}%`
+                : ''}
+            </Text>
+          </View>
+        )}
       </TouchableOpacity>
     );
   };
@@ -248,19 +318,35 @@ export default function VerificationManagementScreen() {
                   <Text style={styles.modalLabel}>CNIC: <Text style={styles.modalVal}>{selectedMechanic.cnicNumber || selectedMechanic.cnic}</Text></Text>
                 )}
                 <Text style={styles.modalLabel}>Status: <Text style={styles.modalVal}>{String(selectedMechanic.verificationStatus || 'PENDING').toUpperCase()}</Text></Text>
+                <Text style={styles.modalLabel}>
+                  CNIC-to-selfie AI match:{' '}
+                  <Text style={styles.modalVal}>
+                    {selectedMechanic.biometricMatchStatus
+                      ? `${selectedMechanic.biometricMatchStatus === 'MATCH' ? 'Matched' : 'Not confirmed'} · ${Number(selectedMechanic.biometricMatchScore || 0).toFixed(1)}%`
+                      : 'Not checked'}
+                  </Text>
+                </Text>
 
                 <Text style={[styles.modalTitle, { fontSize: typography.sizes.md, marginTop: spacing.md }]}>Uploaded Documents</Text>
 
-                {getAvailableDocuments(selectedMechanic.documents).length === 0 ? (
+                {getAvailableDocuments(selectedMechanic.documents, selectedMechanic.id).length === 0 ? (
                   <Text style={styles.emptyText}>No documents attached.</Text>
                 ) : (
-                  getAvailableDocuments(selectedMechanic.documents).map((document) => (
+                  getAvailableDocuments(selectedMechanic.documents, selectedMechanic.id).map((document) => (
                     <View key={document.key} style={styles.docBox}>
                       <Text style={styles.docTitle}>{document.title}</Text>
-                      {document.previewUri ? (
-                        <Image source={{ uri: document.previewUri }} style={styles.docImage} resizeMode="cover" />
+                      {document.previewUri && document.isImage ? (
+                        <PrivateDocumentImage
+                          uri={document.previewUri}
+                          token={userToken}
+                          requiresAuth={document.requiresAuth}
+                        />
                       ) : (
-                        <Text style={styles.documentUnavailable}>Document information is available; no preview was provided.</Text>
+                        <Text style={styles.documentUnavailable}>
+                          {document.previewUri
+                            ? 'Document is stored securely. Inline preview is not available for this file type.'
+                            : 'Document information is available; no preview was provided.'}
+                        </Text>
                       )}
                     </View>
                   ))
@@ -418,6 +504,10 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border || '#EEE',
   },
+  biometricBadge: { alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
+  biometricMatch: { backgroundColor: 'rgba(16, 185, 129, 0.18)' },
+  biometricNoMatch: { backgroundColor: 'rgba(239, 68, 68, 0.18)' },
+  biometricBadgeText: { color: colors.text, fontSize: 11, fontWeight: '700' },
   docCount: {
     fontSize: typography.sizes.xs,
     color: colors.textMuted,

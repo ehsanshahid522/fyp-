@@ -114,7 +114,7 @@ function ProgressRow({ icon, title, detail, complete }) {
   );
 }
 
-export default function MechanicVerificationScreen({ route }) {
+export default function MechanicVerificationScreen({ route, navigation }) {
   const { user, isLoading } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [phone, setPhone] = useState(user?.phone || '');
@@ -215,6 +215,32 @@ export default function MechanicVerificationScreen({ route }) {
               </Text>
             </View>
           </View>
+        </View>
+
+        <View style={styles.aiMatchCard}>
+          <View style={styles.aiMatchHeading}>
+            <Ionicons
+              name={user?.biometricMatchStatus === 'MATCH' ? 'checkmark-circle' : 'scan-circle-outline'}
+              size={22}
+              color={user?.biometricMatchStatus === 'MATCH' ? colors.success : colors.secondary}
+            />
+            <Text style={styles.aiMatchTitle}>CNIC-to-selfie AI match</Text>
+          </View>
+          <Text style={styles.aiMatchText}>
+            {user?.biometricMatchStatus === 'MATCH'
+              ? `Matched · ${Number(user.biometricMatchScore || 0).toFixed(1)}% similarity`
+              : user?.biometricMatchStatus === 'NO_MATCH'
+                ? `Match not confirmed · ${Number(user.biometricMatchScore || 0).toFixed(1)}% similarity. Retake the live face scan.`
+                : 'Complete the three-angle live face scan to compare it with your uploaded CNIC front.'}
+          </Text>
+          <TouchableOpacity
+            style={styles.aiMatchButton}
+            onPress={() => navigation.navigate('FaceVerification')}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+          >
+            <Text style={styles.aiMatchButtonText}>Start face match</Text>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.sectionCard}>
@@ -422,6 +448,19 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.md,
   },
+  aiMatchCard: {
+    backgroundColor: colors.card,
+    borderRadius: borderRadius.lg,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  aiMatchHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  aiMatchTitle: { color: colors.text, fontSize: typography.sizes.md, fontWeight: '700' },
+  aiMatchText: { color: colors.textMuted, fontSize: typography.sizes.sm, marginTop: spacing.sm, lineHeight: 20 },
+  aiMatchButton: { alignSelf: 'flex-start', marginTop: spacing.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: borderRadius.md, backgroundColor: colors.primary },
+  aiMatchButtonText: { color: colors.white, fontWeight: '700' },
   introIcon: {
     width: 46,
     height: 46,

@@ -63,6 +63,14 @@ export default function MechanicDashboard({ navigation }) {
               Your account is currently <Text style={styles.highlightText}>Under Review</Text>. We will verify your profile and activate your workshop services within <Text style={styles.whiteText}>24 Hours</Text>.
             </Text>
           </View>
+          <TouchableOpacity
+            style={styles.verificationButton}
+            onPress={() => navigation.navigate('Verification')}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+          >
+            <Text style={styles.verificationButtonText}>View verification and AI match</Text>
+          </TouchableOpacity>
           <TouchableOpacity onPress={logout} style={styles.logoutBtnLarge} activeOpacity={0.8}>
             <Text style={styles.logoutBtnLargeText}>Sign Out</Text>
           </TouchableOpacity>
@@ -482,6 +490,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
   },
+  verificationButton: {
+    alignItems: 'center',
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    borderRadius: borderRadius.md,
+    backgroundColor: colors.primary,
+  },
+  verificationButtonText: { color: colors.white, fontWeight: '700' },
   logoutBtnLargeText: {
     color: colors.white,
     fontSize: typography.sizes.md,

@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Alert, Modal
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import { Header } from '../../components/Header';
 import { colors, typography, spacing, borderRadius } from '../../theme/theme';
@@ -22,6 +23,26 @@ const getStatusColor = (status) => {
     default:
       return colors.warning;
   }
+};
+
+const formatVehicleDisplay = (request) => {
+  if (!request) return 'Not specified';
+  if (typeof request.vehicleDetails === 'string' && request.vehicleDetails.trim()) {
+    return request.vehicleDetails.trim();
+  }
+  const vehicle =
+    (request.vehicleDetails && typeof request.vehicleDetails === 'object' && request.vehicleDetails) ||
+    (request.vehicleInfo && typeof request.vehicleInfo === 'object' && request.vehicleInfo) ||
+    null;
+
+  if (vehicle) {
+    const name = [vehicle.make, vehicle.model].filter(Boolean).join(' ');
+    const plate = vehicle.plateNumber || vehicle.registrationNumber;
+    if (name && plate) return `${name} (${plate})`;
+    if (name) return name;
+    if (plate) return plate;
+  }
+  return 'Not specified';
 };
 
 export default function ServiceRequestDetailsScreen({ route, navigation }) {
@@ -53,7 +74,6 @@ export default function ServiceRequestDetailsScreen({ route, navigation }) {
         setRequest(data.request);
 
         if (data.request?.status === 'COMPLETED') {
-          // Check feedback
           const fbRes = await fetch(`${API_URL}/feedback/request/${requestId}`, {
             headers: { Authorization: `Bearer ${token}` }
           });
@@ -73,9 +93,11 @@ export default function ServiceRequestDetailsScreen({ route, navigation }) {
     }
   }, [requestId, token]);
 
-  useEffect(() => {
-    fetchDetails();
-  }, [fetchDetails]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchDetails();
+    }, [fetchDetails])
+  );
 
   const handleCancelRequest = async () => {
     Alert.alert(
@@ -172,6 +194,15 @@ export default function ServiceRequestDetailsScreen({ route, navigation }) {
   }
 
   const { status } = request;
+  const requestNotes = request.notes || request.description || '';
+  const serviceCost = Number(request.cost);
+  const securityFee = Number(request.securityFee) > 0
+    ? Number(request.securityFee)
+    : Math.round((Number.isFinite(serviceCost) ? serviceCost : 0) * 0.1);
+  const totalAmount = Number(request.totalAmount) > 0
+    ? Number(request.totalAmount)
+    : (Number.isFinite(serviceCost) ? serviceCost : 0) + securityFee;
+  const paymentStatus = request.paymentStatus === 'PAID' ? 'PAID' : 'UNPAID';
 
   return (
     <ScreenWrapper>
@@ -186,9 +217,9 @@ export default function ServiceRequestDetailsScreen({ route, navigation }) {
         {/* Details Card */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>🛠️ {request.serviceType}</Text>
-          <Text style={styles.cardText}><Text style={styles.cardLabel}>Vehicle: </Text><Text style={styles.cardValue}>{request.vehicleInfo?.make} {request.vehicleInfo?.model} ({request.vehicleInfo?.plateNumber})</Text></Text>
-          <Text style={styles.cardText}><Text style={styles.cardLabel}>Pickup Location: </Text><Text style={styles.cardValue}>{request.location?.address || 'GPS Coordinates'}</Text></Text>
-          {request.description ? <Text style={styles.cardText}><Text style={styles.cardLabel}>Notes: </Text><Text style={styles.cardValue}>{request.description}</Text></Text> : null}
+          <Text style={styles.cardText}><Text style={styles.cardLabel}>Vehicle: </Text><Text style={styles.cardValue}>{formatVehicleDisplay(request)}</Text></Text>
+          <Text style={styles.cardText}><Text style={styles.cardLabel}>Pickup Location: </Text><Text style={styles.cardValue}>{typeof request.location === 'string' ? request.location : (request.location?.address || 'GPS Coordinates')}</Text></Text>
+          {requestNotes ? <Text style={styles.cardText}><Text style={styles.cardLabel}>Notes: </Text><Text style={styles.cardValue}>{requestNotes}</Text></Text> : null}
           <Text style={styles.cardText}><Text style={styles.cardLabel}>Created: </Text><Text style={styles.cardValue}>{new Date(request.createdAt).toLocaleString()}</Text></Text>
         </View>
 
@@ -233,11 +264,45 @@ export default function ServiceRequestDetailsScreen({ route, navigation }) {
           )}
         </View>
 
-        {/* Cost & Payment Card */}
-        {request.cost ? (
+        {status === 'COMPLETED' ? (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>💰 Service Cost</Text>
-            <Text style={styles.costText}>PKR {request.cost}</Text>
+            <Text style={styles.cardTitle}>💰 Service Payment</Text>
+            <View style={styles.paymentRow}>
+              <Text style={styles.paymentLabel}>Service Charges</Text>
+              <Text style={styles.paymentValue}>
+                {Number.isFinite(serviceCost) ? `PKR ${serviceCost.toLocaleString()}` : 'To be determined'}
+              </Text>
+            </View>
+            <View style={styles.paymentRow}>
+              <Text style={styles.paymentLabel}>Security Fee (10%)</Text>
+              <Text style={styles.paymentValue}>PKR {securityFee.toLocaleString()}</Text>
+            </View>
+            <View style={[styles.paymentRow, styles.totalPaymentRow]}>
+              <Text style={styles.totalPaymentLabel}>Total Payable</Text>
+              <Text style={styles.totalPaymentValue}>PKR {totalAmount.toLocaleString()}</Text>
+            </View>
+            <View style={styles.paymentRow}>
+              <Text style={styles.paymentLabel}>Payment Status</Text>
+              <Text style={[
+                styles.paymentStatus,
+                paymentStatus === 'PAID' ? styles.paidStatus : styles.unpaidStatus,
+              ]}>
+                {paymentStatus}
+              </Text>
+            </View>
+            {paymentStatus === 'UNPAID' && (
+              <TouchableOpacity
+                style={styles.paymentButton}
+                onPress={() => navigation.navigate('Payment', {
+                  requestId: request.id,
+                  request,
+                })}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
+                <Text style={styles.mainBtnText}>Proceed to Payment</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : null}
 
@@ -337,7 +402,28 @@ const styles = StyleSheet.create({
   trackBtn: { backgroundColor: colors.secondary },
   chatBtn: { backgroundColor: colors.primary },
   btnText: { color: colors.white, fontWeight: typography.weights.bold, fontSize: typography.sizes.sm },
-  costText: { fontSize: typography.sizes.xxl, fontWeight: typography.weights.bold, color: colors.success },
+  paymentRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+  },
+  paymentLabel: { color: colors.textMuted, fontSize: typography.sizes.sm },
+  paymentValue: { color: colors.text, fontSize: typography.sizes.sm, fontWeight: typography.weights.semibold },
+  totalPaymentRow: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: spacing.xs },
+  totalPaymentLabel: { color: colors.text, fontSize: typography.sizes.md, fontWeight: typography.weights.bold },
+  totalPaymentValue: { color: colors.primary, fontSize: typography.sizes.lg, fontWeight: typography.weights.bold },
+  paymentStatus: { fontSize: typography.sizes.sm, fontWeight: typography.weights.bold },
+  paidStatus: { color: colors.success },
+  unpaidStatus: { color: colors.warning },
+  paymentButton: {
+    minHeight: 48,
+    marginTop: spacing.md,
+    borderRadius: borderRadius.lg,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   actionSection: { marginTop: spacing.md, marginBottom: spacing.xl },
   mainBtn: { minHeight: 48, paddingVertical: spacing.md, paddingHorizontal: spacing.md, borderRadius: borderRadius.lg, alignItems: 'center', justifyContent: 'center' },
   reviewBtn: { backgroundColor: colors.primary },

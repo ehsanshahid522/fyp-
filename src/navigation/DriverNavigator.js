@@ -30,14 +30,15 @@ const Stack = createNativeStackNavigator();
 function DriverHomeStack() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="Dashboard"      component={DriverDashboard} />
-      <Stack.Screen name="CreateRequest"  component={CreateRequestScreen} />
-      <Stack.Screen name="RequestDetails" component={ServiceRequestDetailsScreen} />
-      <Stack.Screen name="AIDiagnosis"    component={AIDiagnosisScreen} />
-      <Stack.Screen name="LiveTracking"   component={LiveTrackingScreen} />
-      <Stack.Screen name="Chat"           component={ChatScreen} />
-      <Stack.Screen name="Feedback"       component={FeedbackScreen} />
-      <Stack.Screen name="Payment"        component={PaymentScreen} />
+      <Stack.Screen name="Dashboard"             component={DriverDashboard} />
+      <Stack.Screen name="CreateRequest"         component={CreateRequestScreen} />
+      <Stack.Screen name="RequestDetails"        component={ServiceRequestDetailsScreen} />
+      <Stack.Screen name="ServiceRequestDetails" component={ServiceRequestDetailsScreen} />
+      <Stack.Screen name="AIDiagnosis"           component={AIDiagnosisScreen} />
+      <Stack.Screen name="LiveTracking"          component={LiveTrackingScreen} />
+      <Stack.Screen name="Chat"                  component={ChatScreen} />
+      <Stack.Screen name="Feedback"              component={FeedbackScreen} />
+      <Stack.Screen name="Payment"               component={PaymentScreen} />
     </Stack.Navigator>
   );
 }

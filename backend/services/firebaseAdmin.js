@@ -13,7 +13,14 @@ class FirebaseVerificationError extends Error {
 
 const getFirebaseCredential = () => {
   const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
-  if (credentialsPath && fs.existsSync(credentialsPath)) {
+  if (credentialsPath) {
+    if (!fs.existsSync(credentialsPath)) {
+      throw new FirebaseVerificationError(
+        'Firebase Admin credentials are unavailable.',
+        503,
+        'firebase-credentials-missing',
+      );
+    }
     return cert(credentialsPath);
   }
   return applicationDefault();
@@ -42,17 +49,9 @@ const verifyFirebasePhoneIdToken = async (idToken) => {
     throw new FirebaseVerificationError('A Firebase ID token is required.', 401, 'token-missing');
   }
 
-  // Demo bypass: allow demo tokens for testing without requiring live Firebase SMS
-  if (idToken === 'demo-firebase-id-token' || idToken.startsWith('demo-')) {
-    return {
-      uid: 'demo-uid-' + Math.random().toString(36).slice(2, 10),
-      phoneNumber: '+923001234567',
-    };
-  }
-
   let claims;
   try {
-    claims = await getFirebaseAdminAuth().verifyIdToken(idToken.trim());
+    claims = await getFirebaseAdminAuth().verifyIdToken(idToken.trim(), true);
   } catch (error) {
     if (error instanceof FirebaseVerificationError) throw error;
     const invalidTokenCodes = new Set([
@@ -61,6 +60,7 @@ const verifyFirebasePhoneIdToken = async (idToken) => {
       'auth/id-token-revoked',
       'auth/invalid-id-token',
       'auth/user-disabled',
+      'auth/user-not-found',
     ]);
     const invalidToken = invalidTokenCodes.has(error.code);
     throw new FirebaseVerificationError(
@@ -72,15 +72,25 @@ const verifyFirebasePhoneIdToken = async (idToken) => {
     );
   }
 
-  const phoneNumber = claims.phone_number;
-  const signInProvider = claims.firebase?.sign_in_provider;
-  const authTime = Number(claims.auth_time);
-  const freshAuthentication = Number.isFinite(authTime)
-    && Date.now() - authTime * 1000 <= 10 * 60 * 1000;
+  const phoneNumber = claims?.phone_number;
+  const signInProvider = claims?.firebase?.sign_in_provider;
+  const authTime = claims?.auth_time;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const validIdentityClaims = claims !== null
+    && typeof claims === 'object'
+    && typeof claims.uid === 'string'
+    && claims.uid.length > 0
+    && claims.uid.length <= 128
+    && claims.sub === claims.uid
+    && claims.aud === projectId
+    && claims.iss === `https://securetoken.google.com/${projectId}`;
+  const freshAuthentication = Number.isSafeInteger(authTime)
+    && authTime <= nowSeconds
+    && nowSeconds - authTime <= 10 * 60;
 
   if (
-    typeof claims.uid !== 'string'
-    || !claims.uid
+    !validIdentityClaims
     || typeof phoneNumber !== 'string'
     || !/^\+[1-9]\d{7,14}$/.test(phoneNumber)
     || signInProvider !== 'phone'

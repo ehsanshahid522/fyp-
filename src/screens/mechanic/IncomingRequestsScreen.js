@@ -12,47 +12,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 const requestFilters = ['All', 'Pending', 'Accepted', 'Completed'];
 
-const demoRequests = [
-  {
-    id: 'DEMO-SR-001',
-    isDemoRequest: true,
-    status: 'PENDING',
-    driverName: 'Ayesha Khan (Demo)',
-    serviceType: 'Flat Tire',
-    notes: 'Front passenger-side tire is losing air and needs roadside assistance.',
-    createdAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
-    location: { address: 'Model Town, Lahore (Demo location)' },
-    vehicleInfo: { make: 'Toyota', model: 'Corolla', plateNumber: 'DEMO-001', vehicleType: 'Sedan' },
-    distance: 'Not available',
-  },
-  {
-    id: 'DEMO-SR-002',
-    isDemoRequest: true,
-    status: 'PENDING',
-    driverName: 'Hamza Ali (Demo)',
-    serviceType: 'Battery Assistance',
-    notes: 'Vehicle will not start; dashboard lights come on but engine does not crank.',
-    createdAt: new Date(Date.now() - 52 * 60 * 1000).toISOString(),
-    location: { address: 'Gulberg III, Lahore (Demo location)' },
-    vehicleInfo: { make: 'Honda', model: 'Civic', plateNumber: 'DEMO-002', vehicleType: 'Sedan' },
-    distance: 'Not available',
-  },
-  {
-    id: 'DEMO-SR-003',
-    isDemoRequest: true,
-    status: 'PENDING',
-    driverName: 'Sara Ahmed (Demo)',
-    serviceType: 'Engine Trouble',
-    notes: 'Engine temperature warning appeared; vehicle is safely parked roadside.',
-    createdAt: new Date(Date.now() - 95 * 60 * 1000).toISOString(),
-    location: { address: 'Johar Town, Lahore (Demo location)' },
-    vehicleInfo: { make: 'Suzuki', model: 'Swift', plateNumber: 'DEMO-003', vehicleType: 'Hatchback' },
-    distance: 'Not available',
-  },
-];
-
 const getRequestId = (request) => request.id || request._id;
-
 const getRequestStatus = (request) => (request.status || '').toUpperCase();
 
 const getRequestLocation = (location) => {
@@ -61,18 +21,12 @@ const getRequestLocation = (location) => {
 };
 
 const getVehicleName = (request) => {
-  const vehicleName = [request.vehicleInfo?.make, request.vehicleInfo?.model]
-    .filter(Boolean)
-    .join(' ');
-  return vehicleName || request.vehicleDetails || 'Not available';
-};
-
-const getDistance = (request) => {
-  const distance = request.distance ?? request.distanceKm ?? request.distanceMiles;
-  if (distance === undefined || distance === null || distance === '') return 'Not available';
-  if (request.distanceKm !== undefined) return `${distance} km`;
-  if (request.distanceMiles !== undefined) return `${distance} mi`;
-  return String(distance);
+  if (typeof request.vehicleDetails === 'string' && request.vehicleDetails.trim()) {
+    return request.vehicleDetails;
+  }
+  const v = request.vehicleDetails || request.vehicleInfo || {};
+  const name = [v.make, v.model, v.plateNumber ? `(${v.plateNumber})` : ''].filter(Boolean).join(' ');
+  return name || 'Not specified';
 };
 
 const formatDateTime = (value) => {
@@ -83,7 +37,7 @@ const formatDateTime = (value) => {
 
 const getStatusLabel = (status) => {
   if (status === 'IN_PROGRESS') return 'In Progress';
-  if (!status) return 'Status unavailable';
+  if (!status) return 'Unknown';
   return status.charAt(0) + status.slice(1).toLowerCase();
 };
 
@@ -96,43 +50,48 @@ const matchesFilter = (request, filter) => {
 
 export default function IncomingRequestsScreen({ navigation }) {
   const { token } = useAuth();
-  const userToken = token;
   const [requests, setRequests] = useState([]);
+  const [dismissedIds, setDismissedIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionId, setActionId] = useState(null);
   const [selectedFilter, setSelectedFilter] = useState('All');
   const [error, setError] = useState('');
-  const [isDemoMode, setIsDemoMode] = useState(false);
 
   const fetchIncoming = useCallback(async () => {
     setError('');
     try {
-      const response = await fetch(`${API_URL}/requests/nearby`, {
-        headers: { Authorization: `Bearer ${userToken}` }
-      });
-      const data = await response.json();
-      if (response.ok && Array.isArray(data.requests) && data.requests.length > 0) {
-        setRequests(data.requests);
-        setIsDemoMode(false);
-      } else {
-        // Fallback to GET /api/requests?status=PENDING
-        const fallbackRes = await fetch(`${API_URL}/requests?status=PENDING`, {
-          headers: { Authorization: `Bearer ${userToken}` }
-        });
-        const fallbackData = await fallbackRes.json();
-        if (fallbackRes.ok && Array.isArray(fallbackData.requests) && fallbackData.requests.length > 0) {
-          setRequests(fallbackData.requests);
-          setIsDemoMode(false);
-        } else {
-          setRequests(demoRequests);
-          setIsDemoMode(true);
-        }
+      const headers = { Authorization: `Bearer ${token}` };
+      const [pendingRes, myJobsRes] = await Promise.all([
+        fetch(`${API_URL}/requests/pending`, { headers }),
+        fetch(`${API_URL}/requests/mechanic`, { headers }),
+      ]);
+
+      const pendingData = await pendingRes.json();
+      const myJobsData = await myJobsRes.json();
+
+      if (!pendingRes.ok && !myJobsRes.ok) {
+        setError(pendingData.message || myJobsData.message || 'Unable to load requests.');
+        setRequests([]);
+        return;
       }
+
+      const pendingList = Array.isArray(pendingData.requests) ? pendingData.requests : [];
+      const myJobsList = Array.isArray(myJobsData.requests) ? myJobsData.requests : [];
+
+      const map = new Map();
+      [...pendingList, ...myJobsList].forEach((item) => {
+        const id = getRequestId(item);
+        if (id) map.set(id, item);
+      });
+
+      const merged = Array.from(map.values()).sort(
+        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+      );
+      setRequests(merged);
     } catch (err) {
       console.error(err);
-      setRequests(demoRequests);
-      setIsDemoMode(true);
+      setError('Network error while fetching requests.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -149,70 +108,45 @@ export default function IncomingRequestsScreen({ navigation }) {
   };
 
   const handleAccept = async (requestId) => {
-    if (!requestId) {
-      Alert.alert('Unable to accept request', 'This request does not have a valid ID.');
-      return;
-    }
+    if (!requestId) return;
     setActionId(requestId);
-    const request = requests.find((item) => getRequestId(item) === requestId);
-    if (request?.isDemoRequest) {
-      setRequests((currentRequests) => currentRequests.map((item) => (
-        getRequestId(item) === requestId ? { ...item, status: 'ACCEPTED' } : item
-      )));
-      setActionId(null);
-      Alert.alert('Demo request accepted', 'This demo status was changed locally only. No API request was sent.');
-      return;
-    }
     try {
       const response = await fetch(`${API_URL}/requests/${requestId}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${userToken}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ status: 'ACCEPTED' }),
       });
       const data = await response.json();
       if (response.ok) {
-        Alert.alert('Request Accepted! 🎉', 'You are now assigned to this job.', [
+        Alert.alert('Request Accepted!', 'You are now assigned to this roadside job.', [
           {
-            text: 'View Job Details',
-            onPress: () => {
-              if (navigation && navigation.navigate) {
-                navigation.navigate('RequestDetails', { requestId });
-              }
-            }
-          }
+            text: 'Open Job Details',
+            onPress: () => navigation?.navigate?.('RequestDetails', { requestId }),
+          },
         ]);
         fetchIncoming();
       } else {
-        Alert.alert('Error', data.message || 'Could not accept request');
+        Alert.alert('Unable to Accept', data.message || 'Could not accept request.');
       }
     } catch (err) {
       console.error(err);
-      Alert.alert('Error', 'Network error');
+      Alert.alert('Error', 'Network error while accepting request.');
     } finally {
       setActionId(null);
     }
   };
 
-  const handleReject = () => {
-    Alert.alert(
-      'Reject unavailable',
-      'The current API does not provide a mechanic rejection action. No request changes were made.'
-    );
+  const handleDismiss = (requestId) => {
+    setDismissedIds((prev) => [...prev, requestId]);
   };
 
   const openRequestDetails = (request) => {
     const requestId = getRequestId(request);
-    if (!requestId) {
-      Alert.alert('Details unavailable', 'This request does not have a valid ID.');
-      return;
-    }
-    navigation.navigate('RequestDetails', {
-      requestId,
-      ...(request.isDemoRequest ? { isDemoRequest: true, request } : {}),
-    });
+    if (!requestId) return;
+    navigation.navigate('RequestDetails', { requestId });
   };
 
   const renderItem = ({ item }) => {
@@ -225,32 +159,22 @@ export default function IncomingRequestsScreen({ navigation }) {
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.serviceBadge}>
-            <Text style={styles.serviceText}>{item.serviceType || 'Service type unavailable'}</Text>
+            <Text style={styles.serviceText}>{item.serviceType || 'Roadside Assistance'}</Text>
           </View>
           <View style={[styles.statusBadge, getStatusStyle(status)]}>
             <Text style={[styles.statusText, getStatusTextStyle(status)]}>{getStatusLabel(status)}</Text>
           </View>
         </View>
 
-        <Text style={styles.driverName}>{item.driverName || 'Customer name not available'}</Text>
+        <Text style={styles.driverName}>{item.driverName || `Request #${String(requestId).slice(-6)}`}</Text>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Vehicle</Text>
           <Text style={styles.detailValue}>{getVehicleName(item)}</Text>
         </View>
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Problem / Service</Text>
-          <Text style={styles.detailValue}>{item.serviceType || item.notes || 'Not available'}</Text>
-        </View>
-        {item.notes && item.serviceType ? (
-          <Text style={styles.notesText}>{item.notes}</Text>
-        ) : null}
+        {item.notes ? <Text style={styles.notesText}>{item.notes}</Text> : null}
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Location</Text>
           <Text style={styles.detailValue}>{getRequestLocation(item.location)}</Text>
-        </View>
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Distance</Text>
-          <Text style={styles.detailValue}>{getDistance(item)}</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Requested</Text>
@@ -264,33 +188,28 @@ export default function IncomingRequestsScreen({ navigation }) {
               onPress={() => handleAccept(requestId)}
               disabled={isBusy}
               activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel="Accept request"
             >
               {isBusy ? (
                 <ActivityIndicator color={colors.white} size="small" />
               ) : (
-                <Text style={styles.acceptBtnText}>Accept</Text>
+                <Text style={styles.acceptBtnText}>Accept Job</Text>
               )}
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.btn, styles.rejectBtn]}
-              onPress={handleReject}
+              onPress={() => handleDismiss(requestId)}
               disabled={isBusy}
               activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel="Reject request"
             >
-              <Text style={styles.rejectBtnText}>Reject</Text>
+              <Text style={styles.rejectBtnText}>Skip</Text>
             </TouchableOpacity>
           </View>
         )}
+
         <TouchableOpacity
           style={styles.detailsBtn}
           onPress={() => openRequestDetails(item)}
           activeOpacity={0.75}
-          accessibilityRole="button"
-          disabled={!requestId}
         >
           <Text style={styles.detailsBtnText}>View Details</Text>
           <Ionicons name="chevron-forward" size={16} color={colors.secondary} />
@@ -299,20 +218,13 @@ export default function IncomingRequestsScreen({ navigation }) {
     );
   };
 
-  const filteredRequests = requests.filter((request) => matchesFilter(request, selectedFilter));
+  const filteredRequests = requests.filter(
+    (req) => !dismissedIds.includes(getRequestId(req)) && matchesFilter(req, selectedFilter)
+  );
 
   return (
     <ScreenWrapper>
       <Header title="Incoming Requests" showBack fallbackRoute="Dashboard" />
-      {isDemoMode && (
-        <View style={styles.demoNotice}>
-          <Ionicons name="flask-outline" size={17} color={colors.warning} />
-          <View style={styles.demoNoticeTextContainer}>
-            <Text style={styles.demoNoticeTitle}>DEMO REQUESTS</Text>
-            <Text style={styles.demoNoticeSubtitle}>Sample data for interface testing only; not real customer requests.</Text>
-          </View>
-        </View>
-      )}
       <View style={styles.filtersContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersContent}>
           {requestFilters.map((filter) => {
@@ -323,8 +235,6 @@ export default function IncomingRequestsScreen({ navigation }) {
                 style={[styles.filterTab, isSelected && styles.filterTabSelected]}
                 onPress={() => setSelectedFilter(filter)}
                 activeOpacity={0.75}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: isSelected }}
               >
                 <Text style={[styles.filterText, isSelected && styles.filterTextSelected]}>{filter}</Text>
               </TouchableOpacity>
@@ -332,6 +242,7 @@ export default function IncomingRequestsScreen({ navigation }) {
           })}
         </ScrollView>
       </View>
+
       {loading ? (
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color={colors.primary} />
@@ -349,12 +260,10 @@ export default function IncomingRequestsScreen({ navigation }) {
       ) : filteredRequests.length === 0 ? (
         <View style={styles.centerContainer}>
           <Ionicons name="file-tray-outline" size={42} color={colors.textMuted} />
-          <Text style={styles.emptyTitle}>No {selectedFilter === 'All' ? '' : selectedFilter.toLowerCase() + ' '}requests</Text>
-          <Text style={styles.stateSubtitle}>
-            {selectedFilter === 'All'
-              ? 'Requests will appear here when available.'
-              : `There are no ${selectedFilter.toLowerCase()} requests in the loaded list.`}
+          <Text style={styles.emptyTitle}>
+            No {selectedFilter === 'All' ? '' : selectedFilter.toLowerCase() + ' '}requests
           </Text>
+          <Text style={styles.stateSubtitle}>Pull down to refresh for new driver requests.</Text>
         </View>
       ) : (
         <FlatList
@@ -363,7 +272,12 @@ export default function IncomingRequestsScreen({ navigation }) {
           renderItem={renderItem}
           contentContainerStyle={styles.listContainer}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.primary} colors={[colors.primary]} />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
           }
         />
       )}
@@ -372,41 +286,13 @@ export default function IncomingRequestsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  demoNotice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(245, 158, 11, 0.3)',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  demoNoticeTextContainer: { flex: 1, marginLeft: spacing.sm },
-  demoNoticeTitle: {
-    color: colors.warning,
-    fontSize: typography.sizes.xs,
-    fontWeight: typography.weights.bold,
-    letterSpacing: 0.6,
-  },
-  demoNoticeSubtitle: {
-    color: colors.textMuted,
-    fontSize: typography.sizes.xs,
-    lineHeight: 18,
-    marginTop: 2,
-  },
-  listContainer: {
-    padding: spacing.md,
-    paddingTop: spacing.sm,
-  },
+  listContainer: { padding: spacing.md, paddingTop: spacing.sm },
   filtersContainer: {
     paddingVertical: spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  filtersContent: {
-    paddingHorizontal: spacing.md,
-    alignItems: 'center',
-  },
+  filtersContent: { paddingHorizontal: spacing.md, alignItems: 'center' },
   filterTab: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
@@ -416,10 +302,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  filterTabSelected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
+  filterTabSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   filterText: {
     color: colors.textMuted,
     fontSize: typography.sizes.xs,
@@ -477,10 +360,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     borderRadius: borderRadius.round,
   },
-  statusText: {
-    fontSize: typography.sizes.xs,
-    fontWeight: typography.weights.semibold,
-  },
+  statusText: { fontSize: typography.sizes.xs, fontWeight: typography.weights.semibold },
   pendingBadge: { backgroundColor: 'rgba(245, 158, 11, 0.16)' },
   pendingStatusText: { color: colors.warning },
   acceptedBadge: { backgroundColor: 'rgba(59, 130, 246, 0.18)' },
@@ -501,17 +381,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginTop: spacing.xs,
   },
-  detailLabel: {
-    fontSize: typography.sizes.xs,
-    color: colors.textMuted,
-    flex: 0.42,
-  },
-  detailValue: {
-    fontSize: typography.sizes.xs,
-    color: colors.text,
-    flex: 0.58,
-    textAlign: 'right',
-  },
+  detailLabel: { fontSize: typography.sizes.xs, color: colors.textMuted, flex: 0.42 },
+  detailValue: { fontSize: typography.sizes.xs, color: colors.text, flex: 0.58, textAlign: 'right' },
   notesText: {
     fontSize: typography.sizes.xs,
     color: colors.textMuted,
@@ -520,10 +391,7 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     borderRadius: borderRadius.md,
   },
-  actionRow: {
-    flexDirection: 'row',
-    marginTop: spacing.md,
-  },
+  actionRow: { flexDirection: 'row', marginTop: spacing.md },
   btn: {
     flex: 1,
     paddingVertical: spacing.sm,
@@ -532,26 +400,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 42,
   },
-  acceptBtn: {
-    backgroundColor: colors.primary,
-    marginRight: spacing.xs,
-  },
-  acceptBtnText: {
-    color: colors.white,
-    fontWeight: typography.weights.bold,
-    fontSize: typography.sizes.sm,
-  },
+  acceptBtn: { backgroundColor: colors.primary, marginRight: spacing.xs },
+  acceptBtnText: { color: colors.white, fontWeight: typography.weights.bold, fontSize: typography.sizes.sm },
   rejectBtn: {
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
     marginLeft: spacing.xs,
   },
-  rejectBtnText: {
-    color: colors.text,
-    fontWeight: typography.weights.bold,
-    fontSize: typography.sizes.sm,
-  },
+  rejectBtnText: { color: colors.text, fontWeight: typography.weights.bold, fontSize: typography.sizes.sm },
   detailsBtn: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -572,11 +429,7 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.md,
     marginTop: spacing.md,
   },
-  retryBtnText: {
-    color: colors.white,
-    fontSize: typography.sizes.sm,
-    fontWeight: typography.weights.bold,
-  },
+  retryBtnText: { color: colors.white, fontSize: typography.sizes.sm, fontWeight: typography.weights.bold },
 });
 
 function getStatusStyle(status) {

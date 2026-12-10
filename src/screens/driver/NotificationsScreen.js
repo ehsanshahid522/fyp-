@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,49 +12,8 @@ import {
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import { Header } from '../../components/Header';
 import Ionicons from '@expo/vector-icons/Ionicons';
-
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 'n1',
-    title: 'Service completed',
-    body: 'Your flat tire request has been completed. Please rate your mechanic.',
-    category: 'service',
-    icon: 'checkmark-circle-outline',
-    color: '#10B981',
-    isRead: false,
-    createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 'n2',
-    title: 'Mechanic on the way',
-    body: 'A mechanic accepted your battery request and is heading to your location.',
-    category: 'service',
-    icon: 'car-outline',
-    color: '#3B82F6',
-    isRead: false,
-    createdAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 'n3',
-    title: 'Security reminder',
-    body: 'For your safety, confirm the mechanic and vehicle details before service begins.',
-    category: 'security',
-    icon: 'shield-checkmark-outline',
-    color: '#F59E0B',
-    isRead: true,
-    createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 'n4',
-    title: 'Welcome to RoadRescue',
-    body: 'Your account is ready. Add a vehicle to make requesting help easier.',
-    category: 'general',
-    icon: 'information-circle-outline',
-    color: '#F97316',
-    isRead: true,
-    createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-  },
-];
+import { API_URL } from '../../config/api.config';
+import { useAuth } from '../../context/AuthContext';
 
 const CATEGORIES = [
   { id: 'all', label: 'All' },
@@ -60,6 +21,43 @@ const CATEGORIES = [
   { id: 'security', label: 'Security Alerts' },
   { id: 'general', label: 'General' },
 ];
+
+const mapNotificationVisuals = (item) => {
+  const rawCategory = (item.category || item.type || 'general').toLowerCase();
+  if (rawCategory.includes('service') || rawCategory.includes('request')) {
+    return {
+      category: 'service',
+      icon: 'car-outline',
+      color: '#3B82F6',
+    };
+  }
+  if (rawCategory.includes('security') || rawCategory.includes('alert') || rawCategory.includes('verif')) {
+    return {
+      category: 'security',
+      icon: 'shield-checkmark-outline',
+      color: '#F59E0B',
+    };
+  }
+  return {
+    category: 'general',
+    icon: 'information-circle-outline',
+    color: '#F97316',
+  };
+};
+
+const normalizeNotification = (raw) => {
+  const visuals = mapNotificationVisuals(raw);
+  return {
+    id: raw.id || raw._id || String(Math.random()),
+    title: raw.title || 'Notification',
+    body: raw.body || raw.message || '',
+    category: visuals.category,
+    icon: raw.icon || visuals.icon,
+    color: raw.color || visuals.color,
+    isRead: Boolean(raw.isRead || raw.read),
+    createdAt: raw.createdAt || new Date().toISOString(),
+  };
+};
 
 const formatDateTime = (isoDate) => {
   const date = new Date(isoDate);
@@ -112,25 +110,84 @@ function NotificationCard({ notification, onMarkRead }) {
 }
 
 export default function NotificationsScreen() {
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const { token } = useAuth();
+  const [notifications, setNotifications] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
+
+  const fetchNotifications = useCallback(async ({ isRefresh = false } = {}) => {
+    if (!token) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/notifications`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || 'Failed to fetch notifications.');
+      }
+      const list = Array.isArray(data.notifications) ? data.notifications : [];
+      setNotifications(list.map(normalizeNotification));
+      setError('');
+    } catch (err) {
+      setError(err.message || 'Unable to load notifications.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
 
   const unreadCount = notifications.filter((item) => !item.isRead).length;
   const visibleNotifications = useMemo(
-    () => notifications.filter(
-      (item) => selectedCategory === 'all' || item.category === selectedCategory
-    ),
+    () =>
+      notifications.filter(
+        (item) => selectedCategory === 'all' || item.category === selectedCategory
+      ),
     [notifications, selectedCategory]
   );
 
-  const markRead = (id) => {
+  const markRead = async (id) => {
     setNotifications((current) =>
-      current.map((item) => item.id === id ? { ...item, isRead: true } : item)
+      current.map((item) => (item.id === id ? { ...item, isRead: true } : item))
     );
+    if (!token) return;
+    try {
+      await fetch(`${API_URL}/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Keep optimistic UI read state
+    }
   };
 
-  const markAllRead = () => {
+  const markAllRead = async () => {
     setNotifications((current) => current.map((item) => ({ ...item, isRead: true })));
+    if (!token) return;
+    try {
+      await fetch(`${API_URL}/notifications/read-all`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Keep optimistic UI read state
+    }
   };
 
   const renderItem = ({ item }) => (
@@ -159,6 +216,15 @@ export default function NotificationsScreen() {
         ) : null}
       </View>
 
+      {!!error && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity onPress={() => fetchNotifications()} style={styles.retryChip}>
+            <Text style={styles.retryChipText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <View style={styles.categoryContainer}>
         <ScrollView
           horizontal
@@ -185,27 +251,40 @@ export default function NotificationsScreen() {
         </ScrollView>
       </View>
 
-      <FlatList
-        data={visibleNotifications}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={[
-          styles.list,
-          visibleNotifications.length === 0 && styles.emptyList,
-        ]}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <View style={styles.emptyIconWrap}>
-              <Ionicons name="notifications-off-outline" size={30} color="#64748B" />
+      {loading ? (
+        <View style={styles.loaderContainer}>
+          <ActivityIndicator size="large" color="#F97316" />
+        </View>
+      ) : (
+        <FlatList
+          data={visibleNotifications}
+          keyExtractor={(item) => item.id}
+          renderItem={renderItem}
+          contentContainerStyle={[
+            styles.list,
+            visibleNotifications.length === 0 && styles.emptyList,
+          ]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => fetchNotifications({ isRefresh: true })}
+              tintColor="#F97316"
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIconWrap}>
+                <Ionicons name="notifications-off-outline" size={30} color="#64748B" />
+              </View>
+              <Text style={styles.emptyTitle}>No notifications here</Text>
+              <Text style={styles.emptyDescription}>
+                Updates in this category will appear here.
+              </Text>
             </View>
-            <Text style={styles.emptyTitle}>No notifications here</Text>
-            <Text style={styles.emptyDescription}>
-              Updates in this category will appear here.
-            </Text>
-          </View>
-        }
-      />
+          }
+        />
+      )}
     </ScreenWrapper>
   );
 }
@@ -230,6 +309,26 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(249,115,22,0.24)',
   },
   markAllText: { color: '#F97316', fontSize: 12, fontWeight: '700' },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(239,68,68,0.15)',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    marginHorizontal: 16,
+    marginBottom: 10,
+    borderRadius: 10,
+  },
+  errorText: { color: '#FCA5A5', fontSize: 12, flex: 1, marginRight: 8 },
+  retryChip: {
+    backgroundColor: 'rgba(239,68,68,0.3)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  retryChipText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
+  loaderContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   categoryContainer: { borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)' },
   categoryList: { paddingHorizontal: 16, paddingBottom: 12, gap: 8 },
   categoryChip: {

@@ -22,6 +22,7 @@ import { Input } from '../../components/Input';
 import { Card } from '../../components/Card';
 import { colors, spacing } from '../../theme/theme';
 import { normalizePhoneNumber } from '../../utils/phoneNumber';
+
 const showAlert = (title, message) => {
   if (Platform.OS === 'web') {
     alert(`${title}\n\n${message}`);
@@ -39,7 +40,7 @@ const SignUpScreen = ({ route, navigation }) => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // Auth context & API states
-  const { beginSignup, uploadDocs } = useAuth();
+  const { beginSignup, uploadDocs, completePendingSession } = useAuth();
   const [loading, setLoading] = useState(false);
 
   // Local Form Inputs state bindings
@@ -58,6 +59,7 @@ const SignUpScreen = ({ route, navigation }) => {
 
   useEffect(() => {
     if (route?.params?.step === 3) setStep(3);
+    if (route?.params?.step === 4) setStep(4);
   }, [route?.params?.step]);
 
   const validateStep2 = () => {
@@ -96,16 +98,6 @@ const SignUpScreen = ({ route, navigation }) => {
   const handleStep2Submit = async () => {
     if (!validateStep2()) return;
 
-    // Set to true to allow demo on all platforms (Web and mobile). Original code preserved.
-    const DEMO_MODE = true;
-    if (!DEMO_MODE && Platform.OS !== 'web') {
-      showAlert(
-        'Web phone signup only',
-        'Firebase phone signup is currently enabled for Web. Native Android and iOS signup will be added in a later phase.',
-      );
-      return;
-    }
-
     const normalizedPhone = normalizePhoneNumber(phone);
     if (!normalizedPhone) return;
     beginSignup({
@@ -118,7 +110,7 @@ const SignUpScreen = ({ route, navigation }) => {
     navigation.navigate('OtpVerification', { mode: 'signup' });
   };
 
-  const handleStep3Submit = async () => {
+const handleStep3Submit = async () => {
     if (!cnicFront || !cnicBack || workshopPics.length < 5 || !policeCert) {
       showAlert('Incomplete Documents', 'Please upload CNIC Front/Back, 5 Workshop pictures, and a character certificate.');
       return;
@@ -127,7 +119,7 @@ const SignUpScreen = ({ route, navigation }) => {
     setLoading(true);
     try {
       await uploadDocs(cnicFront, cnicBack, workshopPics, policeCert);
-      showAlert('Documents received', 'Your mechanic account remains locked until an Administrator reviews the submission.');
+      navigation.navigate('FaceVerification');
     } catch (error) {
       showAlert('Upload Failed', error.message || 'An error occurred during document upload.');
     } finally {
@@ -157,18 +149,21 @@ const SignUpScreen = ({ route, navigation }) => {
         return; // User cancelled
       }
 
-      const fileName = selectedFile.name || 'document_file.jpg';
+      const document = {
+        ...selectedFile,
+        name: selectedFile.name || 'document_file.jpg',
+      };
 
       if (field === 'cnicFront') {
-        setCnicFront(fileName);
+        setCnicFront(document);
       } else if (field === 'cnicBack') {
-        setCnicBack(fileName);
+        setCnicBack(document);
       } else if (field === 'policeCert') {
-        setPoliceCert(fileName);
+        setPoliceCert(document);
       } else if (field === 'workshop') {
         setWorkshopPics(prev => {
           if (prev.length < 5) {
-            return [...prev, fileName];
+            return [...prev, document];
           }
           return prev;
         });
@@ -176,6 +171,22 @@ const SignUpScreen = ({ route, navigation }) => {
     } catch (err) {
       setUploadingField(null);
       showAlert('Error', 'Failed to pick file: ' + err.message);
+    }
+  };
+
+  const handleStep4Finish = async () => {
+    setLoading(true);
+    try {
+      const completed = await completePendingSession?.();
+      if (!completed) {
+        setStep(1);
+        setRole('');
+        navigation.navigate('Login');
+      }
+    } catch (error) {
+      showAlert('Session Error', error.message || 'Unable to complete your account setup.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -211,416 +222,414 @@ const SignUpScreen = ({ route, navigation }) => {
         >
           <BlurView intensity={60} tint="dark" style={styles.glassCard}>
 
-          {/* Header styled like the image layout */}
-          <View style={styles.header}>
-            {step === 2 && (
-              <TouchableOpacity onPress={() => setStep(prev => prev - 1)} style={styles.backButton}>
-                <Ionicons name="arrow-back" size={22} color="#FF7A00" />
-              </TouchableOpacity>
-            )}
-            <Text style={styles.headerText}>
-              {step === 1 ? 'Choose Account' : step === 2 ? 'Sign Up' : step === 3 ? 'Verification' : 'Status'}
-            </Text>
-          </View>
-
-          {step === 1 ? (
-            <View style={styles.roleSelectionContainer}>
-              <Text style={styles.sectionTitle}>Choose your account type</Text>
-              <Text style={styles.sectionSubtitle}>
-                Choose your account type to get started with personalized road rescue services.
+            {/* Header styled like the image layout */}
+            <View style={styles.header}>
+              {step === 2 && (
+                <TouchableOpacity onPress={() => setStep(prev => prev - 1)} style={styles.backButton}>
+                  <Ionicons name="arrow-back" size={22} color="#FF7A00" />
+                </TouchableOpacity>
+              )}
+              <Text style={styles.headerText}>
+                {step === 1 ? 'Choose Account' : step === 2 ? 'Sign Up' : step === 3 ? 'Verification' : 'Status'}
               </Text>
-
-              <View style={[styles.cardsRow, { flexDirection: isSmallDevice ? 'column' : 'row', gap: isSmallDevice ? spacing.md : spacing.sm }]}>
-                {/* Driver Card */}
-                <Card
-                  padded={false}
-                  style={[styles.cardContainer, isSmallDevice && styles.cardContainerSmall]}
-                >
-                  <View style={[styles.cardHeaderRow, { marginBottom: isSmallDevice ? 10 : 14 }]}>
-                    <View style={[styles.cardIconCircle, { width: isSmallDevice ? 40 : 46, height: isSmallDevice ? 40 : 46, borderRadius: isSmallDevice ? 20 : 23, marginBottom: isSmallDevice ? 6 : 10 }]}>
-                      <Ionicons name="car-sport" size={isSmallDevice ? 20 : 24} color="#FF7A00" />
-                    </View>
-                    <View style={styles.cardHeaderTextContainer}>
-                      <Text style={[styles.cardRoleTitle, { fontSize: isSmallDevice ? 15 : 16 }]}>I'm a Driver</Text>
-                      <Text style={[styles.cardRoleSubtitle, { fontSize: isSmallDevice ? 12 : 13, minHeight: isSmallDevice ? 0 : 32 }]}>
-                        Get roadside help instantly.
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.featuresList}>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Instant roadside help</Text>
-                    </View>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>AI-powered diagnostics</Text>
-                    </View>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Live mechanic tracking</Text>
-                    </View>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Secure payments</Text>
-                    </View>
-                  </View>
-
-                  <Button
-                    title="Continue as Driver"
-                    onPress={() => {
-                      setRole('DRIVER');
-                      setStep(2);
-                    }}
-                    size="sm"
-                    style={styles.roleContinueBtn}
-                    textStyle={styles.roleContinueBtnText}
-                  />
-                </Card>
-
-                {/* Mechanic Card */}
-                <Card
-                  padded={false}
-                  style={[styles.cardContainer, isSmallDevice && styles.cardContainerSmall]}
-                >
-                  <View style={[styles.cardHeaderRow, { marginBottom: isSmallDevice ? 10 : 14 }]}>
-                    <View style={[styles.cardIconCircle, { width: isSmallDevice ? 40 : 46, height: isSmallDevice ? 40 : 46, borderRadius: isSmallDevice ? 20 : 23, marginBottom: isSmallDevice ? 6 : 10 }]}>
-                      <Ionicons name="construct" size={isSmallDevice ? 20 : 24} color="#FF7A00" />
-                    </View>
-                    <View style={styles.cardHeaderTextContainer}>
-                      <Text style={[styles.cardRoleTitle, { fontSize: isSmallDevice ? 15 : 16 }]}>I'm a Mechanic</Text>
-                      <Text style={[styles.cardRoleSubtitle, { fontSize: isSmallDevice ? 12 : 13, minHeight: isSmallDevice ? 0 : 32 }]}>
-                        Provide help & earn money.
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.featuresList}>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Get nearby repair jobs</Text>
-                    </View>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Diagnostics dashboard</Text>
-                    </View>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Flexible work hours</Text>
-                    </View>
-                    <View style={styles.featureItem}>
-                      <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
-                      <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Direct driver chat</Text>
-                    </View>
-                  </View>
-
-                  <Button
-                    title="Continue as Mechanic"
-                    onPress={() => {
-                      setRole('MECHANIC');
-                      setStep(2);
-                    }}
-                    size="sm"
-                    style={styles.roleContinueBtn}
-                    textStyle={styles.roleContinueBtnText}
-                  />
-                </Card>
-              </View>
-
-              {/* Back to Login */}
-              <TouchableOpacity
-                style={styles.backToLoginBtn}
-                onPress={() => navigation.navigate('Login')}
-              >
-                <Text style={styles.backToLoginText}>Already have an account? Sign In</Text>
-              </TouchableOpacity>
             </View>
-          ) : step === 2 ? (
-            <View style={[styles.formContainer, isSmallDevice && styles.formContainerSmall]}>
-              <View style={styles.selectedRoleBadge}>
-                <Ionicons
-                  name={role === 'DRIVER' ? "car-sport" : "construct"}
-                  size={18}
-                  color="#FF7A00"
-                  style={{ marginRight: 6 }}
+
+            {step === 1 ? (
+              <View style={styles.roleSelectionContainer}>
+                <Text style={styles.sectionTitle}>Choose your account type</Text>
+                <Text style={styles.sectionSubtitle}>
+                  Choose your account type to get started with personalized road rescue services.
+                </Text>
+
+                <View style={[styles.cardsRow, { flexDirection: isSmallDevice ? 'column' : 'row', gap: isSmallDevice ? spacing.md : spacing.sm }]}>
+                  {/* Driver Card */}
+                  <Card
+                    padded={false}
+                    style={[styles.cardContainer, isSmallDevice && styles.cardContainerSmall]}
+                  >
+                    <View style={[styles.cardHeaderRow, { marginBottom: isSmallDevice ? 10 : 14 }]}>
+                      <View style={[styles.cardIconCircle, { width: isSmallDevice ? 40 : 46, height: isSmallDevice ? 40 : 46, borderRadius: isSmallDevice ? 20 : 23, marginBottom: isSmallDevice ? 6 : 10 }]}>
+                        <Ionicons name="car-sport" size={isSmallDevice ? 20 : 24} color="#FF7A00" />
+                      </View>
+                      <View style={styles.cardHeaderTextContainer}>
+                        <Text style={[styles.cardRoleTitle, { fontSize: isSmallDevice ? 15 : 16 }]}>I'm a Driver</Text>
+                        <Text style={[styles.cardRoleSubtitle, { fontSize: isSmallDevice ? 12 : 13, minHeight: isSmallDevice ? 0 : 32 }]}>
+                          Get roadside help instantly.
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.featuresList}>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Instant roadside help</Text>
+                      </View>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>AI-powered diagnostics</Text>
+                      </View>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Live mechanic tracking</Text>
+                      </View>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Secure payments</Text>
+                      </View>
+                    </View>
+
+                    <Button
+                      title="Continue as Driver"
+                      onPress={() => {
+                        setRole('DRIVER');
+                        setStep(2);
+                      }}
+                      size="sm"
+                      style={styles.roleContinueBtn}
+                      textStyle={styles.roleContinueBtnText}
+                    />
+                  </Card>
+
+                  {/* Mechanic Card */}
+                  <Card
+                    padded={false}
+                    style={[styles.cardContainer, isSmallDevice && styles.cardContainerSmall]}
+                  >
+                    <View style={[styles.cardHeaderRow, { marginBottom: isSmallDevice ? 10 : 14 }]}>
+                      <View style={[styles.cardIconCircle, { width: isSmallDevice ? 40 : 46, height: isSmallDevice ? 40 : 46, borderRadius: isSmallDevice ? 20 : 23, marginBottom: isSmallDevice ? 6 : 10 }]}>
+                        <Ionicons name="construct" size={isSmallDevice ? 20 : 24} color="#FF7A00" />
+                      </View>
+                      <View style={styles.cardHeaderTextContainer}>
+                        <Text style={[styles.cardRoleTitle, { fontSize: isSmallDevice ? 15 : 16 }]}>I'm a Mechanic</Text>
+                        <Text style={[styles.cardRoleSubtitle, { fontSize: isSmallDevice ? 12 : 13, minHeight: isSmallDevice ? 0 : 32 }]}>
+                          Provide help & earn money.
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.featuresList}>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Get nearby repair jobs</Text>
+                      </View>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Diagnostics dashboard</Text>
+                      </View>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Flexible work hours</Text>
+                      </View>
+                      <View style={styles.featureItem}>
+                        <Ionicons name="checkmark-circle" size={isSmallDevice ? 12 : 14} color="#FF7A00" style={styles.featureCheck} />
+                        <Text style={[styles.featureText, { fontSize: isSmallDevice ? 12 : 13 }]}>Direct driver chat</Text>
+                      </View>
+                    </View>
+
+                    <Button
+                      title="Continue as Mechanic"
+                      onPress={() => {
+                        setRole('MECHANIC');
+                        setStep(2);
+                      }}
+                      size="sm"
+                      style={styles.roleContinueBtn}
+                      textStyle={styles.roleContinueBtnText}
+                    />
+                  </Card>
+                </View>
+
+                {/* Back to Login */}
+                <TouchableOpacity
+                  style={styles.backToLoginBtn}
+                  onPress={() => navigation.navigate('Login')}
+                >
+                  <Text style={styles.backToLoginText}>Already have an account? Sign In</Text>
+                </TouchableOpacity>
+              </View>
+            ) : step === 2 ? (
+              <View style={[styles.formContainer, isSmallDevice && styles.formContainerSmall]}>
+                <View style={styles.selectedRoleBadge}>
+                  <Ionicons
+                    name={role === 'DRIVER' ? "car-sport" : "construct"}
+                    size={18}
+                    color="#FF7A00"
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.selectedRoleBadgeText}>
+                    Signing up as {role === 'DRIVER' ? 'Driver' : 'Mechanic'}
+                  </Text>
+                </View>
+
+                <Input
+                  label="Full Name"
+                  placeholder="Enter your full name"
+                  value={fullName}
+                  onChangeText={setFullName}
+                  icon={<Ionicons name="person-outline" size={19} color={colors.secondary} />}
+                  style={styles.signupInput}
+                  inputContainerStyle={styles.signupInputContainer}
+                  inputStyle={styles.signupInputText}
                 />
-                <Text style={styles.selectedRoleBadgeText}>
-                  Signing up as {role === 'DRIVER' ? 'Driver' : 'Mechanic'}
-                </Text>
-              </View>
 
-              <Input
-                label="Full Name"
-                placeholder="Enter your full name"
-                value={fullName}
-                onChangeText={setFullName}
-                icon={<Ionicons name="person-outline" size={19} color={colors.secondary} />}
-                style={styles.signupInput}
-                inputContainerStyle={styles.signupInputContainer}
-                inputStyle={styles.signupInputText}
-              />
+                <Input
+                  label="Email Address"
+                  placeholder="Enter your email"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  value={emailVal}
+                  onChangeText={setEmailVal}
+                  icon={<Ionicons name="mail-outline" size={19} color={colors.secondary} />}
+                  style={styles.signupInput}
+                  inputContainerStyle={styles.signupInputContainer}
+                  inputStyle={styles.signupInputText}
+                />
 
-              <Input
-                label="Email Address"
-                placeholder="Enter your email"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                value={emailVal}
-                onChangeText={setEmailVal}
-                icon={<Ionicons name="mail-outline" size={19} color={colors.secondary} />}
-                style={styles.signupInput}
-                inputContainerStyle={styles.signupInputContainer}
-                inputStyle={styles.signupInputText}
-              />
+                <Input
+                  label="Phone Number"
+                  placeholder="Enter your phone number"
+                  keyboardType="phone-pad"
+                  value={phone}
+                  onChangeText={setPhone}
+                  icon={<Ionicons name="call-outline" size={19} color={colors.secondary} />}
+                  style={styles.signupInput}
+                  inputContainerStyle={styles.signupInputContainer}
+                  inputStyle={styles.signupInputText}
+                />
 
-              <Input
-                label="Phone Number"
-                placeholder="Enter your phone number"
-                keyboardType="phone-pad"
-                value={phone}
-                onChangeText={setPhone}
-                icon={<Ionicons name="call-outline" size={19} color={colors.secondary} />}
-                style={styles.signupInput}
-                inputContainerStyle={styles.signupInputContainer}
-                inputStyle={styles.signupInputText}
-              />
-
-              <Input
-                label="Password"
-                placeholder="Create a password"
-                secureTextEntry={!showPassword}
-                value={password}
-                onChangeText={setPassword}
-                icon={<Ionicons name="lock-closed-outline" size={19} color={colors.secondary} />}
-                rightIcon={(
-                  <TouchableOpacity
-                    onPress={() => setShowPassword(!showPassword)}
-                    style={styles.passwordToggle}
-                    accessibilityRole="button"
-                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    <Ionicons name={showPassword ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.primary} />
-                  </TouchableOpacity>
-                )}
-                style={styles.signupInput}
-                inputContainerStyle={styles.signupInputContainer}
-                inputStyle={styles.signupInputText}
-              />
-
-              <Input
-                label="Confirm Password"
-                placeholder="Re-enter your password"
-                secureTextEntry={!showConfirmPassword}
-                value={confirmPassword}
-                onChangeText={setConfirmPassword}
-                icon={<Ionicons name="lock-closed-outline" size={19} color={colors.secondary} />}
-                rightIcon={(
-                  <TouchableOpacity
-                    onPress={() => setShowConfirmPassword(!showConfirmPassword)}
-                    style={styles.passwordToggle}
-                    accessibilityRole="button"
-                    accessibilityLabel={showConfirmPassword ? 'Hide password' : 'Show password'}
-                  >
-                    <Ionicons name={showConfirmPassword ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.primary} />
-                  </TouchableOpacity>
-                )}
-                style={styles.signupInput}
-                inputContainerStyle={styles.signupInputContainer}
-                inputStyle={styles.signupInputText}
-              />
-
-              <TouchableOpacity
-                onPress={() => navigation.navigate('ForgotPassword')}
-                style={styles.forgotPasswordContainer}
-              >
-                <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
-              </TouchableOpacity>
-
-              {/* Links aligned to the left, Submit aligned to the right (like the image layout) */}
-              <View style={[styles.bottomSection, isSmallDevice && styles.bottomSectionSmall]}>
-                <View style={styles.linksContainer}>
-                  <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-                    <Text style={styles.linkText}>Already have an account?</Text>
-                    <Text style={styles.linkText}>Sign In</Text>
-                  </TouchableOpacity>
-                </View>
-                <View style={[styles.buttonContainer, isSmallDevice && styles.buttonContainerSmall]}>
-                  <Button
-                    title="Continue"
-                    onPress={handleStep2Submit}
-                    disabled={loading}
-                    isLoading={loading}
-                    style={styles.submitBtn}
-                    textStyle={styles.submitBtnText}
-                  />
-                </View>
-              </View>
-            </View>
-          ) : step === 3 ? (
-            <View style={styles.verificationContainer}>
-              <Text style={styles.sectionTitle}>Document Verification</Text>
-              <Text style={styles.sectionSubtitle}>
-                Please upload the required documents to verify your shop status and identity.
-              </Text>
-
-              {/* CNIC Upload Section */}
-              <Text style={styles.uploadLabel}>CNIC Upload (Front & Back)</Text>
-              <View style={styles.cnicRow}>
-                <TouchableOpacity
-                  style={[styles.uploadBox, cnicFront && styles.uploadBoxCompleted]}
-                  onPress={() => !cnicFront && handleUpload('cnicFront')}
-                  activeOpacity={0.7}
-                >
-                  {uploadingField === 'cnicFront' ? (
-                    <ActivityIndicator size="small" color="#FF7A00" />
-                  ) : cnicFront ? (
-                    <View style={styles.uploadInfo}>
-                      <Ionicons name="checkmark-circle" size={22} color="#10B981" />
-                      <Text style={styles.uploadFileName} numberOfLines={1}>{cnicFront}</Text>
-                      <TouchableOpacity onPress={() => handleRemove('cnicFront')} style={styles.removeBtn}>
-                        <Ionicons name="close-circle" size={16} color="#EF4444" />
-                      </TouchableOpacity>
-                    </View>
-                  ) : (
-                    <>
-                      <Ionicons name="card-outline" size={24} color="#FF7A00" />
-                      <Text style={styles.uploadBoxText}>CNIC Front</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.uploadBox, cnicBack && styles.uploadBoxCompleted]}
-                  onPress={() => !cnicBack && handleUpload('cnicBack')}
-                  activeOpacity={0.7}
-                >
-                  {uploadingField === 'cnicBack' ? (
-                    <ActivityIndicator size="small" color="#FF7A00" />
-                  ) : cnicBack ? (
-                    <View style={styles.uploadInfo}>
-                      <Ionicons name="checkmark-circle" size={22} color="#10B981" />
-                      <Text style={styles.uploadFileName} numberOfLines={1}>{cnicBack}</Text>
-                      <TouchableOpacity onPress={() => handleRemove('cnicBack')} style={styles.removeBtn}>
-                        <Ionicons name="close-circle" size={16} color="#EF4444" />
-                      </TouchableOpacity>
-                    </View>
-                  ) : (
-                    <>
-                      <Ionicons name="card-outline" size={24} color="#FF7A00" />
-                      <Text style={styles.uploadBoxText}>CNIC Back</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
-
-              {/* Workshop Pictures Section */}
-              <Text style={styles.uploadLabel}>Workshop Pictures (At least 5)</Text>
-              <View style={styles.workshopPicsContainer}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  {workshopPics.map((pic, idx) => (
-                    <View key={idx} style={styles.workshopPicSlotUploaded}>
-                      <Ionicons name="image" size={22} color="#FF7A00" />
-                      <Text style={styles.workshopPicSlotText}>{idx + 1}/5</Text>
-                      <TouchableOpacity onPress={() => handleRemove('workshop', idx)} style={styles.removePicBtn}>
-                        <Ionicons name="close-circle" size={14} color="#EF4444" />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                  {workshopPics.length < 5 && (
+                <Input
+                  label="Password"
+                  placeholder="Create a password"
+                  secureTextEntry={!showPassword}
+                  value={password}
+                  onChangeText={setPassword}
+                  icon={<Ionicons name="lock-closed-outline" size={19} color={colors.secondary} />}
+                  rightIcon={(
                     <TouchableOpacity
-                      style={[styles.workshopPicSlotAdd, uploadingField === 'workshop' && styles.workshopPicSlotLoading]}
-                      onPress={() => uploadingField !== 'workshop' && handleUpload('workshop')}
-                      activeOpacity={0.7}
+                      onPress={() => setShowPassword(!showPassword)}
+                      style={styles.passwordToggle}
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      {uploadingField === 'workshop' ? (
-                        <ActivityIndicator size="small" color="#FF7A00" />
-                      ) : (
-                        <>
-                          <Ionicons name="camera-outline" size={20} color="#94A3B8" />
-                          <Text style={styles.addPicText}>Add Photo</Text>
-                          <Text style={styles.addPicCount}>{workshopPics.length}/5</Text>
-                        </>
-                      )}
+                      <Ionicons name={showPassword ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.primary} />
                     </TouchableOpacity>
                   )}
-                </ScrollView>
-              </View>
+                  style={styles.signupInput}
+                  inputContainerStyle={styles.signupInputContainer}
+                  inputStyle={styles.signupInputText}
+                />
 
-              {/* Character Certificate Section */}
-              <Text style={styles.uploadLabel}>Police Verified Character Certificate</Text>
-              <TouchableOpacity
-                style={[styles.certificateUploadBox, policeCert && styles.certificateUploadBoxCompleted]}
-                onPress={() => !policeCert && handleUpload('policeCert')}
-                activeOpacity={0.7}
-              >
-                {uploadingField === 'policeCert' ? (
-                  <ActivityIndicator size="small" color="#FF7A00" />
-                ) : policeCert ? (
-                  <View style={styles.uploadInfoRow}>
-                    <Ionicons name="document-text" size={26} color="#10B981" />
-                    <View style={styles.certMeta}>
-                      <Text style={styles.certFileName} numberOfLines={1}>{policeCert}</Text>
-                      <Text style={styles.certFileSize}>Verified Document</Text>
-                    </View>
-                    <TouchableOpacity onPress={() => handleRemove('policeCert')} style={styles.removeCertBtn}>
-                      <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                <Input
+                  label="Confirm Password"
+                  placeholder="Re-enter your password"
+                  secureTextEntry={!showConfirmPassword}
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  icon={<Ionicons name="lock-closed-outline" size={19} color={colors.secondary} />}
+                  rightIcon={(
+                    <TouchableOpacity
+                      onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+                      style={styles.passwordToggle}
+                      accessibilityRole="button"
+                      accessibilityLabel={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    >
+                      <Ionicons name={showConfirmPassword ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.primary} />
+                    </TouchableOpacity>
+                  )}
+                  style={styles.signupInput}
+                  inputContainerStyle={styles.signupInputContainer}
+                  inputStyle={styles.signupInputText}
+                />
+
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('ForgotPassword')}
+                  style={styles.forgotPasswordContainer}
+                >
+                  <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+                </TouchableOpacity>
+
+                {/* Links aligned to the left, Submit aligned to the right (like the image layout) */}
+                <View style={[styles.bottomSection, isSmallDevice && styles.bottomSectionSmall]}>
+                  <View style={styles.linksContainer}>
+                    <TouchableOpacity onPress={() => navigation.navigate('Login')}>
+                      <Text style={styles.linkText}>Already have an account?</Text>
+                      <Text style={styles.linkText}>Sign In</Text>
                     </TouchableOpacity>
                   </View>
-                ) : (
-                  <View style={styles.uploadInfoRow}>
-                    <Ionicons name="cloud-upload-outline" size={26} color="#FF7A00" />
-                    <View style={styles.certMeta}>
-                      <Text style={styles.certPlaceholder}>Upload Certificate</Text>
-                      <Text style={styles.certSubText}>Only Police Character certificates allowed</Text>
-                    </View>
+                  <View style={[styles.buttonContainer, isSmallDevice && styles.buttonContainerSmall]}>
+                    <Button
+                      title="Continue"
+                      onPress={handleStep2Submit}
+                      disabled={loading}
+                      isLoading={loading}
+                      style={styles.submitBtn}
+                      textStyle={styles.submitBtnText}
+                    />
                   </View>
-                )}
-              </TouchableOpacity>
-
-              {/* Submit for Verification Button */}
-              <Button
-                title="Submit for Verification"
-                onPress={handleStep3Submit}
-                disabled={loading || !cnicFront || !cnicBack || workshopPics.length < 5 || !policeCert}
-                isLoading={loading}
-                style={[
-                  styles.submitDocsBtn,
-                  ((!cnicFront || !cnicBack || workshopPics.length < 5 || !policeCert) || loading) && styles.submitDocsBtnDisabled
-                ]}
-                textStyle={styles.submitDocsBtnText}
-              />
-            </View>
-          ) : (
-            <View style={styles.statusContainer}>
-              <View style={styles.statusIconWrapper}>
-                <Ionicons name="shield-checkmark" size={50} color="#10B981" />
+                </View>
               </View>
-
-              <Text style={styles.statusTitle}>Submission Received!</Text>
-              <Text style={styles.statusDescription}>
-                Thank you! Your documents are submitted for review.
-              </Text>
-
-              <Card padded={false} style={styles.statusInfoCard}>
-                <Ionicons name="time" size={22} color="#FF7A00" style={{ marginRight: 10, marginTop: 2 }} />
-                <Text style={styles.statusInfoText}>
-                  Your account is currently <Text style={{ fontWeight: 'bold', color: '#FF7A00' }}>Under Review</Text>. We will verify your profile and activate your workshop services within <Text style={{ fontWeight: 'bold', color: '#FFF' }}>24 Hours</Text>.
+            ) : step === 3 ? (
+              <View style={styles.verificationContainer}>
+                <Text style={styles.sectionTitle}>Document Verification</Text>
+                <Text style={styles.sectionSubtitle}>
+                  Please upload the required documents to verify your shop status and identity.
                 </Text>
-              </Card>
 
-              <Button
-                title="Back to Login"
-                onPress={() => {
-                  setStep(1);
-                  setRole('');
-                  navigation.navigate('Login');
-                }}
-                style={styles.doneBtn}
-                textStyle={styles.doneBtnText}
-              />
-            </View>
-          )}
+                {/* CNIC Upload Section */}
+                <Text style={styles.uploadLabel}>CNIC Upload (Front & Back)</Text>
+                <View style={styles.cnicRow}>
+                  <TouchableOpacity
+                    style={[styles.uploadBox, cnicFront && styles.uploadBoxCompleted]}
+                    onPress={() => !cnicFront && handleUpload('cnicFront')}
+                    activeOpacity={0.7}
+                  >
+                    {uploadingField === 'cnicFront' ? (
+                      <ActivityIndicator size="small" color="#FF7A00" />
+                    ) : cnicFront ? (
+                      <View style={styles.uploadInfo}>
+                        <Ionicons name="checkmark-circle" size={22} color="#10B981" />
+                        <Text style={styles.uploadFileName} numberOfLines={1}>{cnicFront.name}</Text>
+                        <TouchableOpacity onPress={() => handleRemove('cnicFront')} style={styles.removeBtn}>
+                          <Ionicons name="close-circle" size={16} color="#EF4444" />
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <>
+                        <Ionicons name="card-outline" size={24} color="#FF7A00" />
+                        <Text style={styles.uploadBoxText}>CNIC Front</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.uploadBox, cnicBack && styles.uploadBoxCompleted]}
+                    onPress={() => !cnicBack && handleUpload('cnicBack')}
+                    activeOpacity={0.7}
+                  >
+                    {uploadingField === 'cnicBack' ? (
+                      <ActivityIndicator size="small" color="#FF7A00" />
+                    ) : cnicBack ? (
+                      <View style={styles.uploadInfo}>
+                        <Ionicons name="checkmark-circle" size={22} color="#10B981" />
+                        <Text style={styles.uploadFileName} numberOfLines={1}>{cnicBack.name}</Text>
+                        <TouchableOpacity onPress={() => handleRemove('cnicBack')} style={styles.removeBtn}>
+                          <Ionicons name="close-circle" size={16} color="#EF4444" />
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <>
+                        <Ionicons name="card-outline" size={24} color="#FF7A00" />
+                        <Text style={styles.uploadBoxText}>CNIC Back</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
+
+                {/* Workshop Pictures Section */}
+                <Text style={styles.uploadLabel}>Workshop Pictures (At least 5)</Text>
+                <View style={styles.workshopPicsContainer}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    {workshopPics.map((pic, idx) => (
+                      <View key={idx} style={styles.workshopPicSlotUploaded}>
+                        <Ionicons name="image" size={22} color="#FF7A00" />
+                        <Text style={styles.workshopPicSlotText}>{idx + 1}/5</Text>
+                        <TouchableOpacity onPress={() => handleRemove('workshop', idx)} style={styles.removePicBtn}>
+                          <Ionicons name="close-circle" size={14} color="#EF4444" />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                    {workshopPics.length < 5 && (
+                      <TouchableOpacity
+                        style={[styles.workshopPicSlotAdd, uploadingField === 'workshop' && styles.workshopPicSlotLoading]}
+                        onPress={() => uploadingField !== 'workshop' && handleUpload('workshop')}
+                        activeOpacity={0.7}
+                      >
+                        {uploadingField === 'workshop' ? (
+                          <ActivityIndicator size="small" color="#FF7A00" />
+                        ) : (
+                          <>
+                            <Ionicons name="camera-outline" size={20} color="#94A3B8" />
+                            <Text style={styles.addPicText}>Add Photo</Text>
+                            <Text style={styles.addPicCount}>{workshopPics.length}/5</Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    )}
+                  </ScrollView>
+                </View>
+
+                {/* Character Certificate Section */}
+                <Text style={styles.uploadLabel}>Police Verified Character Certificate</Text>
+                <TouchableOpacity
+                  style={[styles.certificateUploadBox, policeCert && styles.certificateUploadBoxCompleted]}
+                  onPress={() => !policeCert && handleUpload('policeCert')}
+                  activeOpacity={0.7}
+                >
+                  {uploadingField === 'policeCert' ? (
+                    <ActivityIndicator size="small" color="#FF7A00" />
+                  ) : policeCert ? (
+                    <View style={styles.uploadInfoRow}>
+                      <Ionicons name="document-text" size={26} color="#10B981" />
+                      <View style={styles.certMeta}>
+                        <Text style={styles.certFileName} numberOfLines={1}>{policeCert.name}</Text>
+                        <Text style={styles.certFileSize}>Verified Document</Text>
+                      </View>
+                      <TouchableOpacity onPress={() => handleRemove('policeCert')} style={styles.removeCertBtn}>
+                        <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    <View style={styles.uploadInfoRow}>
+                      <Ionicons name="cloud-upload-outline" size={26} color="#FF7A00" />
+                      <View style={styles.certMeta}>
+                        <Text style={styles.certPlaceholder}>Upload Certificate</Text>
+                        <Text style={styles.certSubText}>Only Police Character certificates allowed</Text>
+                      </View>
+                    </View>
+                  )}
+                </TouchableOpacity>
+
+                {/* Submit for Verification Button */}
+                <Button
+                  title="Submit for Verification"
+                  onPress={handleStep3Submit}
+                  disabled={loading || !cnicFront || !cnicBack || workshopPics.length < 5 || !policeCert}
+                  isLoading={loading}
+                  style={[
+                    styles.submitDocsBtn,
+                    ((!cnicFront || !cnicBack || workshopPics.length < 5 || !policeCert) || loading) && styles.submitDocsBtnDisabled
+                  ]}
+                  textStyle={styles.submitDocsBtnText}
+                />
+              </View>
+            ) : (
+              <View style={styles.statusContainer}>
+                <View style={styles.statusIconWrapper}>
+                  <Ionicons name="shield-checkmark" size={50} color="#10B981" />
+                </View>
+
+                <Text style={styles.statusTitle}>Submission Received!</Text>
+                <Text style={styles.statusDescription}>
+                  Thank you! Your documents are submitted for review.
+                </Text>
+
+                <Card padded={false} style={styles.statusInfoCard}>
+                  <Ionicons name="time" size={22} color="#FF7A00" style={{ marginRight: 10, marginTop: 2 }} />
+                  <Text style={styles.statusInfoText}>
+                    Your account is currently <Text style={{ fontWeight: 'bold', color: '#FF7A00' }}>Under Review</Text>. We will verify your profile and activate your workshop services within <Text style={{ fontWeight: 'bold', color: '#FFF' }}>24 Hours</Text>.
+                  </Text>
+                </Card>
+
+                <Button
+                  title="Continue to Dashboard"
+                  onPress={handleStep4Finish}
+                  disabled={loading}
+                  isLoading={loading}
+                  style={styles.doneBtn}
+                  textStyle={styles.doneBtnText}
+                />
+              </View>
+            )}
           </BlurView>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -661,7 +670,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   headerText: {
-    color: '#FF7A00', // Orange accent
+    color: '#FF7A00',
     fontSize: 22,
     fontWeight: '600',
     letterSpacing: 1,
@@ -799,56 +808,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: 'bold',
   },
-  rolesRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 24,
-  },
-  roleBox: {
-    flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 16,
-    paddingVertical: 18,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  roleBoxSelected: {
-    backgroundColor: 'rgba(255, 122, 0, 0.15)',
-    borderColor: '#FF7A00',
-    shadowColor: '#FF7A00',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  iconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  iconCircleSelected: {
-    backgroundColor: '#FF7A00',
-  },
-  roleTitle: {
-    color: '#E2E8F0',
-    fontSize: 15,
-    fontWeight: 'bold',
-    marginBottom: 4,
-  },
-  roleTitleSelected: {
-    color: '#FFF',
-  },
-  roleDesc: {
-    color: '#94A3B8',
-    fontSize: 11,
-    textAlign: 'center',
-  },
   signupInput: {
     marginBottom: spacing.md,
   },
@@ -869,9 +828,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  loginLink: {
-    marginBottom: 10,
-  },
   bottomSection: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -885,11 +841,6 @@ const styles = StyleSheet.create({
   },
   linksContainer: {
     alignItems: 'flex-start',
-  },
-  loginLinkText: {
-    color: '#FF7A00',
-    fontWeight: 'bold',
-    fontSize: 13,
   },
   forgotPasswordContainer: {
     alignSelf: 'flex-end',
@@ -921,7 +872,6 @@ const styles = StyleSheet.create({
   submitBtnText: {
     fontSize: 15,
   },
-  // Verification Styles (Step 3)
   verificationContainer: {
     padding: 20,
   },
@@ -1087,8 +1037,6 @@ const styles = StyleSheet.create({
   submitDocsBtnText: {
     fontSize: 15,
   },
-
-  // Status Styles (Step 4)
   statusContainer: {
     padding: 30,
     alignItems: 'center',

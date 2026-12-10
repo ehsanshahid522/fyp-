@@ -1,10 +1,13 @@
 import React, { createContext, useState, useContext, useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL } from '../config/api.config';
 import { assertSecureWebApi } from '../utils/secureApi';
 
 const AuthContext = createContext({});
-const LEGACY_DEMO_TOKEN = 'demo-token-123';
+const isBackendSessionToken = (value) => (
+  typeof value === 'string' && value.trim().split('.').length === 3
+);
 
 export const AuthProvider = ({ children }) => {
   const [userRole, setUserRole] = useState(null);
@@ -23,7 +26,7 @@ export const AuthProvider = ({ children }) => {
         const persistedUser = await AsyncStorage.getItem('roadrescue_user');
         
         if (persistedToken && persistedUser) {
-          if (persistedToken === LEGACY_DEMO_TOKEN) {
+          if (!isBackendSessionToken(persistedToken)) {
             await AsyncStorage.removeItem('roadrescue_token');
             await AsyncStorage.removeItem('roadrescue_user');
             return;
@@ -89,63 +92,67 @@ export const AuthProvider = ({ children }) => {
     await AsyncStorage.setItem('roadrescue_user', JSON.stringify(session.user));
   };
 
+  const updateSessionUser = async (nextUserOrPatch) => {
+    if (!nextUserOrPatch) return null;
+    const baseUser = user || pendingBackendSessionRef.current?.user || {};
+    const mergedUser = nextUserOrPatch.id ? nextUserOrPatch : { ...baseUser, ...nextUserOrPatch };
+
+    if (pendingBackendSessionRef.current) {
+      pendingBackendSessionRef.current = {
+        token: pendingBackendSessionRef.current.token,
+        user: mergedUser,
+      };
+    }
+
+    if (token && mergedUser?.id) {
+      setUser(mergedUser);
+      await AsyncStorage.setItem('roadrescue_user', JSON.stringify(mergedUser));
+    }
+
+    return mergedUser;
+  };
+
+  const completePendingSession = async () => {
+    const pendingSession = pendingBackendSessionRef.current;
+    if (!pendingSession?.token || !pendingSession?.user?.id || !pendingSession?.user?.role) {
+      return false;
+    }
+    await persistSession({ token: pendingSession.token, user: pendingSession.user });
+    clearPendingSignup();
+    return true;
+  };
+
   const completePhoneSignup = async (idToken) => {
     const signup = pendingSignupRef.current;
     if (!signup) throw new Error('Signup details expired. Return to signup and try again.');
 
-    try {
-      assertSecureWebApi();
+    assertSecureWebApi();
 
-      const response = await fetch(`${API_URL}/auth/firebase-register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idToken,
-          fullName: signup.fullName,
-          email: signup.email,
-          phone: signup.phone,
-          password: signup.password,
-          role: signup.role,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || `Verified signup failed (${response.status}).`);
-      if (!data.token || !data.user?.id || !data.user?.role) {
-        throw new Error('The server did not return a valid authenticated session.');
-      }
-
-      if (data.user.role === 'DRIVER') {
-        await persistSession({ token: data.token, user: data.user });
-        clearPendingSignup();
-      } else {
-        pendingBackendSessionRef.current = { token: data.token, user: data.user };
-      }
-      return data;
-    } catch (error) {
-      if (typeof idToken === 'string' && (idToken.startsWith('demo-') || idToken === 'demo-firebase-id-token')) {
-        console.log('Demo mode active: creating local demo session for signup.');
-        const mockUser = {
-          id: 'demo-user-' + Date.now(),
-          fullName: signup.fullName || 'Demo User',
-          email: signup.email,
-          phone: signup.phone || '+923001234567',
-          role: signup.role,
-          verificationStatus: signup.role === 'MECHANIC' ? 'PENDING' : 'APPROVED',
-        };
-        const mockData = {
-          token: 'demo-token-' + Date.now(),
-          user: mockUser,
-        };
-        if (signup.role === 'DRIVER') {
-          await persistSession(mockData);
-          clearPendingSignup();
-        } else {
-          pendingBackendSessionRef.current = mockData;
-        }
-        return mockData;
-      }
-      throw error;
+    const response = await fetch(`${API_URL}/auth/firebase-register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idToken,
+        fullName: signup.fullName,
+        email: signup.email,
+        phone: signup.phone,
+        password: signup.password,
+        role: signup.role,
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || `Verified signup failed (${response.status}).`);
+    if (!data.token || !data.user?.id || !data.user?.role) {
+      throw new Error('The server did not return a valid authenticated session.');
     }
+
+    if (data.user.role === 'DRIVER') {
+      await persistSession({ token: data.token, user: data.user });
+      clearPendingSignup();
+    } else {
+      pendingBackendSessionRef.current = { token: data.token, user: data.user };
+    }
+    return data;
   };
 
   // Login User
@@ -164,9 +171,7 @@ export const AuthProvider = ({ children }) => {
         throw new Error(data.message || 'Login failed');
       }
       if (
-        typeof data.token !== 'string' ||
-        !data.token.trim() ||
-        data.token === LEGACY_DEMO_TOKEN ||
+        !isBackendSessionToken(data.token) ||
         !data.user?.id ||
         !data.user?.role
       ) {
@@ -218,13 +223,47 @@ export const AuthProvider = ({ children }) => {
       const uploadToken = token || pendingBackendSessionRef.current?.token;
       if (!uploadToken) throw new Error('Complete phone verification before uploading documents.');
 
+      const formData = new FormData();
+      const appendDocument = async (field, asset) => {
+        if (!asset?.uri || !asset?.name) {
+          throw new Error('A selected document is missing its file name or local URI.');
+        }
+
+        const extension = asset.name.split('.').pop()?.toLowerCase();
+        const inferredTypes = {
+          jpg: 'image/jpeg',
+          jpeg: 'image/jpeg',
+          png: 'image/png',
+          webp: 'image/webp',
+          pdf: 'application/pdf',
+        };
+        const type = asset.mimeType || asset.file?.type || inferredTypes[extension] || 'application/octet-stream';
+        if (Platform.OS === 'web') {
+          const file = asset.file || await fetch(asset.uri).then((response) => {
+            if (!response.ok) throw new Error(`Could not read ${asset.name}.`);
+            return response.blob();
+          });
+          formData.append(field, file, asset.name);
+          return;
+        }
+
+        formData.append(field, { uri: asset.uri, name: asset.name, type });
+      };
+
+      await appendDocument('cnicFront', cnicFront);
+      await appendDocument('cnicBack', cnicBack);
+      for (const workshopPhoto of workshopPics) {
+        await appendDocument('workshopPics', workshopPhoto);
+      }
+      await appendDocument('policeCert', policeCert);
+      if (Platform.OS === 'web') assertSecureWebApi();
+
       const response = await fetch(`${API_URL}/auth/upload-docs`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           'Authorization': `Bearer ${uploadToken}`
         },
-        body: JSON.stringify({ cnicFront, cnicBack, workshopPics, policeCert }),
+        body: formData,
       });
 
       const data = await response.json();
@@ -232,14 +271,22 @@ export const AuthProvider = ({ children }) => {
         throw new Error(data.message || 'Documents upload failed');
       }
 
-      // Update user details in context & storage
+      const resolvedUser = data.user || {
+        ...(pendingBackendSessionRef.current?.user || user || {}),
+        documents: data.documents,
+        verificationStatus: 'PENDING',
+      };
+
+      // Keep signup session pending until FaceVerificationScreen completes
       const pendingSession = pendingBackendSessionRef.current;
       if (pendingSession) {
-        await persistSession({ token: pendingSession.token, user: data.user });
-        clearPendingSignup();
-      } else {
-        setUser(data.user);
-        await AsyncStorage.setItem('roadrescue_user', JSON.stringify(data.user));
+        pendingBackendSessionRef.current = {
+          token: pendingSession.token,
+          user: resolvedUser,
+        };
+      } else if (resolvedUser?.id) {
+        setUser(resolvedUser);
+        await AsyncStorage.setItem('roadrescue_user', JSON.stringify(resolvedUser));
       }
       return data;
     } catch (error) {
@@ -269,9 +316,12 @@ export const AuthProvider = ({ children }) => {
       token, 
       isLoading, 
       pendingSignup,
+      pendingBackendSessionRef,
       beginSignup,
       clearPendingSignup,
       completePhoneSignup,
+      completePendingSession,
+      updateSessionUser,
       login, 
       updateUserProfile,
       uploadDocs, 

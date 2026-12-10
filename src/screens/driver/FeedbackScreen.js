@@ -7,20 +7,13 @@ import {
   TouchableOpacity,
   TextInput,
   Animated,
-  Alert,
-  Platform,
 } from 'react-native';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import { Header } from '../../components/Header';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { colors, typography, spacing, borderRadius } from '../../theme/theme';
+import { spacing, borderRadius } from '../../theme/theme';
 import { useAuth } from '../../context/AuthContext';
-
-const API_URL = Platform.select({
-  android: 'http://10.0.2.2:5000/api',
-  ios: 'http://localhost:5000/api',
-  default: 'http://localhost:5000/api'
-});
+import { API_URL } from '../../config/api.config';
 
 // Star Rating Component
 function StarRating({ rating, onRate }) {
@@ -61,17 +54,17 @@ const ratingLabel = {
 
 export default function FeedbackScreen({ route, navigation }) {
   const { token } = useAuth();
-
-  // Optional: receive requestId & mechanicId from navigation params
-  const requestId = route?.params?.requestId || 'demo-request';
-  const mechanicId = route?.params?.mechanicId || 'demo-mechanic';
-  const mechanicName = route?.params?.mechanicName || 'Your Mechanic';
-  const serviceType = route?.params?.serviceType || 'Roadside Service';
+  const request = route?.params?.request || {};
+  const requestId = route?.params?.requestId || request.id || request._id;
+  const mechanicId = route?.params?.mechanicId || request.mechanicId;
+  const mechanicName = route?.params?.mechanicName || request.mechanicName || 'Your Mechanic';
+  const serviceType = route?.params?.serviceType || request.serviceType || 'Roadside Service';
 
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const scaleAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -93,12 +86,21 @@ export default function FeedbackScreen({ route, navigation }) {
   };
 
   const handleSubmit = async () => {
+    if (!requestId || !mechanicId) {
+      setError('A completed service request and assigned mechanic are required to submit feedback.');
+      return;
+    }
+    if (!token) {
+      setError('Sign in before submitting feedback.');
+      return;
+    }
     if (rating === 0) {
-      Alert.alert('Rating Required', 'Please select a star rating before submitting.');
+      setError('Please select a star rating before submitting.');
       return;
     }
 
     setLoading(true);
+    setError('');
     try {
       const fullComment = [
         selectedTags.length > 0 ? selectedTags.join(', ') : null,
@@ -121,17 +123,12 @@ export default function FeedbackScreen({ route, navigation }) {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        // If already reviewed or demo mode, still show success
-        if (data.message?.includes('already')) {
-          Alert.alert('Already Submitted', 'You have already reviewed this service.');
-          return;
-        }
+        throw new Error(data.message || `Feedback submission failed (${response.status}).`);
       }
 
-      // Show success animation
       setSubmitted(true);
       Animated.parallel([
         Animated.spring(scaleAnim, {
@@ -146,12 +143,7 @@ export default function FeedbackScreen({ route, navigation }) {
         }),
       ]).start();
     } catch (error) {
-      // Demo mode — show success anyway
-      setSubmitted(true);
-      Animated.parallel([
-        Animated.spring(scaleAnim, { toValue: 1, friction: 5, useNativeDriver: true }),
-        Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
-      ]).start();
+      setError(error.message || 'Unable to submit feedback. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -274,6 +266,9 @@ export default function FeedbackScreen({ route, navigation }) {
             {loading ? 'Submitting...' : 'Submit Feedback'}
           </Text>
         </TouchableOpacity>
+        {!!error && (
+          <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+        )}
 
         <TouchableOpacity
           style={styles.skipBtn}
@@ -430,6 +425,13 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  errorText: {
+    color: '#FCA5A5',
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: spacing.md,
+    textAlign: 'center',
   },
   skipBtn: {
     alignItems: 'center',

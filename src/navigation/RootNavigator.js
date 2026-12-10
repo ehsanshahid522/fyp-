@@ -10,6 +10,7 @@ import AuthNavigator from './AuthNavigator';
 import DriverNavigator from './DriverNavigator';
 import MechanicNavigator from './MechanicNavigator';
 import AdminNavigator from './AdminNavigator';
+import CallScreen from '../screens/CallScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -39,6 +40,7 @@ export default function RootNavigator() {
           <Stack.Screen name="Auth" component={AuthNavigator} />
         </>
       )}
+      <Stack.Screen name="Call" component={CallScreen} options={{ presentation: 'modal' }} />
     </Stack.Navigator>
   );
 }

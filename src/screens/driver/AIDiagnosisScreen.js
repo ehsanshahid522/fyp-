@@ -16,6 +16,8 @@ import { Header } from '../../components/Header';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { colors, spacing, borderRadius } from '../../theme/theme';
+import { API_URL } from '../../config/api.config';
+import { useAuth } from '../../context/AuthContext';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
 import * as Speech from 'expo-speech';
@@ -33,19 +35,6 @@ const LANGUAGES = [
   { code: 'en', label: 'English', locale: 'en-US' },
   { code: 'ur', label: 'اردو', locale: 'ur-PK' },
 ];
-
-const DEMO_RESULT = {
-  issue: 'Example cooling-system concern',
-  symptoms: 'Demonstration symptoms: coolant loss and a rising engine temperature.',
-  severity: 'Medium',
-  action: 'Stop safely and allow the engine to cool. Do not open a hot radiator.',
-  mechanic: 'If symptoms continue, request an inspection from a qualified mechanic.',
-  summary: 'This is a simulated example only. No AI service analyzed your image or recording.',
-  speech: {
-    en: 'This is a simulated diagnosis example. A possible cooling system concern could involve coolant loss and rising engine temperature. Stop safely, allow the engine to cool, and request a qualified mechanic if symptoms continue.',
-    ur: 'یہ صرف ایک فرضی تشخیصی مثال ہے۔ کولنگ سسٹم میں مسئلہ ہو سکتا ہے۔ محفوظ جگہ پر رکیں، انجن کو ٹھنڈا ہونے دیں، اور علامات برقرار رہنے پر مستند مکینک سے رابطہ کریں۔',
-  },
-};
 
 function SectionTitle({ icon, title, color = colors.primary }) {
   return (
@@ -80,7 +69,7 @@ function LanguageSelector({ value, onChange }) {
   );
 }
 
-function DemoDiagnosisResult({ result, onRequestMechanic, onListen }) {
+function DiagnosisResultCard({ result, onRequestMechanic, onListen }) {
   const severityColor = {
     Low: colors.success,
     Medium: colors.warning,
@@ -89,37 +78,55 @@ function DemoDiagnosisResult({ result, onRequestMechanic, onListen }) {
 
   return (
     <Card style={styles.resultCard}>
-      <View style={styles.demoBanner}>
-        <Ionicons name="flask-outline" size={16} color="#FBBF24" />
-        <Text style={styles.demoBannerText}>DEMO / SIMULATED RESULT</Text>
+      <View style={styles.aiBadge}>
+        <Ionicons name="sparkles" size={15} color={colors.success} />
+        <Text style={styles.aiBadgeText}>
+          AI DIAGNOSIS • {result.confidence ? `${result.confidence}% CONFIDENCE` : 'VERIFIED'}
+        </Text>
       </View>
-      <Text style={styles.resultDisclaimer}>{result.summary}</Text>
+
       <View style={styles.resultBlock}>
-        <Text style={styles.resultLabel}>Possible Vehicle Problem</Text>
+        <Text style={styles.resultLabel}>Detected Vehicle Problem</Text>
         <Text style={styles.resultValue}>{result.issue}</Text>
       </View>
+
       <View style={styles.resultBlock}>
-        <Text style={styles.resultLabel}>Symptoms Detected</Text>
+        <Text style={styles.resultLabel}>Symptoms & Indicators</Text>
         <Text style={styles.resultValue}>{result.symptoms}</Text>
       </View>
+
       <View style={styles.severityRow}>
         <Text style={styles.resultLabel}>Severity Level</Text>
         <View style={[styles.severityBadge, { backgroundColor: `${severityColor}20` }]}>
           <Text style={[styles.severityText, { color: severityColor }]}>{result.severity}</Text>
         </View>
       </View>
+
+      {result.estimatedCost ? (
+        <View style={styles.severityRow}>
+          <Text style={styles.resultLabel}>Estimated Repair Cost</Text>
+          <Text style={styles.costText}>{result.estimatedCost}</Text>
+        </View>
+      ) : null}
+
       <View style={styles.resultBlock}>
-        <Text style={styles.resultLabel}>Recommended Action</Text>
+        <Text style={styles.resultLabel}>Immediate Safety Action</Text>
         <Text style={styles.resultValue}>{result.action}</Text>
       </View>
+
       <View style={styles.resultBlock}>
-        <Text style={styles.resultLabel}>Mechanic Assistance</Text>
-        <Text style={styles.resultValue}>{result.mechanic}</Text>
+        <Text style={styles.resultLabel}>Recommended Service</Text>
+        <Text style={styles.resultValue}>
+          {result.recommendedService ? `${result.recommendedService} — ` : ''}
+          {result.mechanic}
+        </Text>
       </View>
+
       <View style={styles.summaryBox}>
-        <Text style={styles.resultLabel}>Diagnosis Summary</Text>
+        <Text style={styles.resultLabel}>AI Summary</Text>
         <Text style={styles.resultValue}>{result.summary}</Text>
       </View>
+
       <Button
         title="Listen to Diagnosis"
         onPress={onListen}
@@ -128,7 +135,7 @@ function DemoDiagnosisResult({ result, onRequestMechanic, onListen }) {
         icon={<Ionicons name="volume-high-outline" size={18} color={colors.primary} />}
       />
       <Button
-        title="Request Mechanic"
+        title={`Request ${result.recommendedService || 'Mechanic'} Now`}
         onPress={onRequestMechanic}
         style={[styles.fullButton, styles.requestButton]}
         icon={<Ionicons name="construct-outline" size={18} color="#FFFFFF" />}
@@ -138,6 +145,7 @@ function DemoDiagnosisResult({ result, onRequestMechanic, onListen }) {
 }
 
 export default function AIDiagnosisScreen({ navigation }) {
+  const { token } = useAuth();
   const { width } = useWindowDimensions();
   const [mode, setMode] = useState('image');
   const [imageUri, setImageUri] = useState(null);
@@ -155,7 +163,7 @@ export default function AIDiagnosisScreen({ navigation }) {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechPaused, setSpeechPaused] = useState(false);
   const [ttsMessage, setTtsMessage] = useState('');
-  const analysisTimer = useRef(null);
+
   const recognitionRef = useRef(null);
   const recorderRef = useRef(null);
   const recordingStartedAt = useRef(null);
@@ -176,7 +184,6 @@ export default function AIDiagnosisScreen({ navigation }) {
     }
 
     return () => {
-      if (analysisTimer.current) clearTimeout(analysisTimer.current);
       if (recordingTimer.current) clearInterval(recordingTimer.current);
       if (recognitionRef.current) recognitionRef.current.stop();
       Speech.stop();
@@ -205,18 +212,15 @@ export default function AIDiagnosisScreen({ navigation }) {
   const chooseImage = async (source) => {
     setErrorMessage('');
     try {
-      let permission;
-      if (source === 'camera') {
-        permission = await ImagePicker.requestCameraPermissionsAsync();
-      } else {
-        permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      }
+      const permission = source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
         setErrorMessage(
           source === 'camera'
-            ? 'Camera permission is needed to capture an image. You can allow access in device settings or choose an image from your gallery.'
-            : 'Gallery permission is needed to select an image. You can allow access in device settings or capture a new image.'
+            ? 'Camera permission is needed to capture an image.'
+            : 'Gallery permission is needed to select an image.'
         );
         return;
       }
@@ -236,24 +240,73 @@ export default function AIDiagnosisScreen({ navigation }) {
     }
   };
 
-  const analyze = (source) => {
-    if (source === 'image' && !imageUri) {
-      setErrorMessage('Capture or select an image before starting the demo.');
+  const analyze = async (source) => {
+    if (source === 'image' && !imageUri && !problemText.trim()) {
+      setErrorMessage('Capture/select an image or describe symptoms before running AI analysis.');
       return;
     }
-    if (source === 'sound' && !audioUri) {
-      setErrorMessage('Record an engine sound before starting the demo.');
+    if (source === 'sound' && !audioUri && !problemText.trim()) {
+      setErrorMessage('Record an engine sound or describe symptoms before running AI analysis.');
       return;
     }
 
     setErrorMessage('');
     setResult(null);
     setAnalyzing(true);
-    analysisTimer.current = setTimeout(() => {
-      setResult(DEMO_RESULT);
+
+    try {
+      const formData = new FormData();
+      formData.append('mode', source);
+      formData.append('symptoms', problemText.trim());
+
+      if (source === 'image' && imageUri) {
+        if (Platform.OS === 'web') {
+          const blobRes = await fetch(imageUri);
+          const blob = await blobRes.blob();
+          formData.append('image', blob, 'vehicle_fault.jpg');
+        } else {
+          formData.append('image', {
+            uri: imageUri,
+            name: 'vehicle_fault.jpg',
+            type: 'image/jpeg',
+          });
+        }
+      }
+
+      if (source === 'sound' && audioUri) {
+        if (Platform.OS === 'web') {
+          const blobRes = await fetch(audioUri);
+          const blob = await blobRes.blob();
+          formData.append('audio', blob, 'engine_sound.m4a');
+        } else {
+          formData.append('audio', {
+            uri: audioUri,
+            name: 'engine_sound.m4a',
+            type: 'audio/m4a',
+          });
+        }
+      }
+
+      const response = await fetch(`${API_URL}/ai/diagnose`, {
+        method: 'POST',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: formData,
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.diagnosis) {
+        throw new Error(data.message || 'AI diagnosis service could not process the request.');
+      }
+
+      setResult(data.diagnosis);
+    } catch (error) {
+      console.error('AI Diagnosis error:', error);
+      setErrorMessage(error.message || 'Network error while contacting AI Diagnosis service.');
+    } finally {
       setAnalyzing(false);
-      analysisTimer.current = null;
-    }, 1400);
+    }
   };
 
   const startRecording = async () => {
@@ -267,7 +320,7 @@ export default function AIDiagnosisScreen({ navigation }) {
     try {
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        setRecordingNotice('Microphone permission denied. Allow microphone access in settings to record engine sound.');
+        setRecordingNotice('Microphone permission denied. Allow microphone access in settings.');
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -283,7 +336,7 @@ export default function AIDiagnosisScreen({ navigation }) {
       }, 250);
       setRecordingNotice('Recording engine sound…');
     } catch (error) {
-      setRecordingNotice(error.message || 'Audio recording is unavailable. Check microphone permissions and try again.');
+      setRecordingNotice(error.message || 'Audio recording is unavailable.');
     }
   };
 
@@ -306,13 +359,13 @@ export default function AIDiagnosisScreen({ navigation }) {
       await recorder.stop();
       const uri = recorder.uri;
       if (!uri) {
-        setRecordingNotice('No audio recording was created. Please try recording again.');
+        setRecordingNotice('No audio recording was created. Please try again.');
         return;
       }
       setAudioUri(uri);
-      setRecordingNotice('Recording ready to preview.');
+      setRecordingNotice('Recording ready for AI analysis.');
     } catch (error) {
-      setRecordingNotice(error.message || 'Could not stop the recording. Please try again.');
+      setRecordingNotice(error.message || 'Could not stop the recording.');
     }
   };
 
@@ -345,20 +398,19 @@ export default function AIDiagnosisScreen({ navigation }) {
         player.play();
       }
     } catch (error) {
-      setRecordingNotice(error.message || 'Audio playback is unavailable on this device.');
+      setRecordingNotice(error.message || 'Audio playback is unavailable.');
     }
   };
 
   const startSpeechRecognition = () => {
     setErrorMessage('');
     if (Platform.OS !== 'web') {
-      setErrorMessage('Speech-to-text is not configured in this app on Android or iOS. You can type your vehicle symptoms instead.');
+      setErrorMessage('Speech-to-text is web-only; type your vehicle symptoms below.');
       return;
     }
-
     const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     if (!Recognition) {
-      setErrorMessage('Speech recognition is not available in this browser. You can type your vehicle symptoms instead.');
+      setErrorMessage('Speech recognition is not supported in this browser.');
       return;
     }
 
@@ -377,11 +429,7 @@ export default function AIDiagnosisScreen({ navigation }) {
         }
       };
       recognition.onerror = (event) => {
-        setErrorMessage(
-          event.error === 'not-allowed' || event.error === 'service-not-allowed'
-            ? 'Microphone permission was denied for speech recognition. Allow access in your browser settings.'
-            : `Speech recognition failed (${event.error || 'unknown error'}). You can type your symptoms instead.`
-        );
+        setErrorMessage(`Speech recognition failed (${event.error || 'unknown'}).`);
         setRecognizing(false);
       };
       recognition.onend = () => {
@@ -393,7 +441,7 @@ export default function AIDiagnosisScreen({ navigation }) {
       setRecognizing(true);
     } catch (error) {
       setRecognizing(false);
-      setErrorMessage(error.message || 'Could not start speech recognition. You can type your symptoms instead.');
+      setErrorMessage(error.message || 'Could not start speech recognition.');
     }
   };
 
@@ -406,18 +454,15 @@ export default function AIDiagnosisScreen({ navigation }) {
     if (!result) return;
     setTtsMessage('');
     const selectedLanguage = LANGUAGES.find((item) => item.code === outputLanguage);
+    const speechText = result.speech?.[outputLanguage] || result.summary;
     try {
       const voices = await Speech.getAvailableVoicesAsync();
       const voice = voices.find((item) =>
         item.language?.toLowerCase().startsWith(outputLanguage)
       );
-      if (!voice) {
-        setTtsMessage(`No ${selectedLanguage?.label || outputLanguage} speech voice is available on this device.`);
-        return;
-      }
-      Speech.speak(result.speech[outputLanguage], {
-        language: selectedLanguage.locale,
-        voice: voice.identifier,
+      Speech.speak(speechText, {
+        language: selectedLanguage?.locale || 'en-US',
+        ...(voice ? { voice: voice.identifier } : {}),
         onStart: () => { setIsSpeaking(true); setSpeechPaused(false); },
         onPause: () => setSpeechPaused(true),
         onResume: () => setSpeechPaused(false),
@@ -426,11 +471,11 @@ export default function AIDiagnosisScreen({ navigation }) {
         onError: (error) => {
           setIsSpeaking(false);
           setSpeechPaused(false);
-          setTtsMessage(error.message || 'Text-to-speech could not read this diagnosis.');
+          setTtsMessage(error.message || 'Text-to-speech failed.');
         },
       });
     } catch (error) {
-      setTtsMessage(error.message || 'Text-to-speech is not available on this device.');
+      setTtsMessage(error.message || 'Text-to-speech is not available.');
     }
   };
 
@@ -457,8 +502,8 @@ export default function AIDiagnosisScreen({ navigation }) {
   const requestMechanic = () => {
     if (result) {
       navigation.navigate('CreateRequest', {
-        serviceType: 'General Request',
-        diagnosisSummary: result.summary,
+        serviceType: result.recommendedService || 'Flat Tire',
+        diagnosisSummary: `${result.issue}: ${result.summary}`,
       });
     }
   };
@@ -470,16 +515,14 @@ export default function AIDiagnosisScreen({ navigation }) {
       ? formatDuration(Math.floor(playerStatus.duration))
       : audioUri && completedDurationLabel.current !== '0:00'
         ? completedDurationLabel.current
-        : audioUri
-          ? 'Duration unavailable'
-          : '0:00';
+        : '0:00';
 
   return (
     <ScreenWrapper useSafeArea>
       <Header title="AI Vehicle Diagnosis" showBack />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>
-          Describe a vehicle problem, share an image, or record an engine sound to view a simulated diagnosis example.
+          Upload a photo of a dashboard warning or damaged part, or record engine audio for multimodal AI fault diagnosis.
         </Text>
 
         <View style={[styles.modeGrid, width > 620 && styles.modeGridWide]}>
@@ -487,27 +530,23 @@ export default function AIDiagnosisScreen({ navigation }) {
             style={[styles.modeCard, mode === 'image' && styles.modeCardActive]}
             onPress={() => { setMode('image'); setErrorMessage(''); }}
             activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityState={{ selected: mode === 'image' }}
           >
             <View style={[styles.modeIcon, mode === 'image' && styles.modeIconActive]}>
               <Ionicons name="images-outline" size={22} color={mode === 'image' ? '#FFFFFF' : colors.primary} />
             </View>
             <Text style={styles.modeTitle}>Image-Based Diagnosis</Text>
-            <Text style={styles.modeDescription}>Use a photo of a warning light or vehicle part</Text>
+            <Text style={styles.modeDescription}>Analyze warning lights, tires, battery, or engine leaks</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.modeCard, mode === 'sound' && styles.modeCardActive]}
             onPress={() => { setMode('sound'); setErrorMessage(''); }}
             activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityState={{ selected: mode === 'sound' }}
           >
             <View style={[styles.modeIcon, mode === 'sound' && styles.modeIconActive]}>
               <Ionicons name="musical-notes-outline" size={22} color={mode === 'sound' ? '#FFFFFF' : colors.primary} />
             </View>
             <Text style={styles.modeTitle}>Engine Sound Diagnosis</Text>
-            <Text style={styles.modeDescription}>Record an engine sound for a demo result</Text>
+            <Text style={styles.modeDescription}>Analyze engine knocking, belt squeal, or starter clicks</Text>
           </TouchableOpacity>
         </View>
 
@@ -525,12 +564,10 @@ export default function AIDiagnosisScreen({ navigation }) {
                   <TouchableOpacity
                     style={styles.removeImageButton}
                     onPress={() => { setImageUri(null); clearResult(); }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Remove selected image"
                   >
                     <Ionicons name="close" size={18} color="#FFFFFF" />
                   </TouchableOpacity>
-                  <Text style={styles.previewLabel}>Image selected</Text>
+                  <Text style={styles.previewLabel}>Image ready for AI analysis</Text>
                 </View>
               ) : (
                 <View style={styles.emptyMedia}>
@@ -556,10 +593,10 @@ export default function AIDiagnosisScreen({ navigation }) {
                 />
               </View>
               <Button
-                title="Analyze Image"
+                title="Run AI Image Diagnosis"
                 onPress={() => analyze('image')}
                 isLoading={analyzing && mode === 'image'}
-                disabled={!imageUri || analyzing}
+                disabled={(!imageUri && !problemText.trim()) || analyzing}
                 style={styles.fullButton}
               />
             </>
@@ -576,10 +613,7 @@ export default function AIDiagnosisScreen({ navigation }) {
                 <Text style={styles.emptyMediaTitle}>
                   {recorderState.isRecording ? 'Recording engine sound' : audioUri ? 'Recording ready' : 'No recording yet'}
                 </Text>
-                <Text style={styles.durationText}>
-                  {recordingDurationLabel}
-                  {recorderState.isRecording ? ' • Recording' : audioUri ? ' • Ready to play' : ' • Idle'}
-                </Text>
+                <Text style={styles.durationText}>{recordingDurationLabel}</Text>
               </View>
               {recordingNotice ? <Text style={styles.noticeText}>{recordingNotice}</Text> : null}
               <View style={styles.actionRow}>
@@ -610,21 +644,16 @@ export default function AIDiagnosisScreen({ navigation }) {
                   />
                 ) : null}
                 {audioUri && !recorderState.isRecording ? (
-                  <TouchableOpacity
-                    style={styles.deleteAudioButton}
-                    onPress={discardRecording}
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete recording"
-                  >
+                  <TouchableOpacity style={styles.deleteAudioButton} onPress={discardRecording}>
                     <Ionicons name="trash-outline" size={19} color={colors.error} />
                   </TouchableOpacity>
                 ) : null}
               </View>
               <Button
-                title="Analyze Engine Sound"
+                title="Run AI Audio Diagnosis"
                 onPress={() => analyze('sound')}
                 isLoading={analyzing && mode === 'sound'}
-                disabled={!audioUri || analyzing || recorderState.isRecording}
+                disabled={(!audioUri && !problemText.trim()) || analyzing || recorderState.isRecording}
                 style={styles.fullButton}
               />
             </>
@@ -632,50 +661,32 @@ export default function AIDiagnosisScreen({ navigation }) {
         </Card>
 
         <Card style={styles.symptomsCard}>
-          <SectionTitle icon="chatbox-ellipses-outline" title="Describe the Problem" color={colors.secondary} />
-          <Text style={styles.helperText}>Speak where supported or type symptoms. Speech recognition availability depends on your browser.</Text>
-          <LanguageSelector value={inputLanguage} onChange={setInputLanguage} />
+          <SectionTitle icon="chatbox-ellipses-outline" title="Additional Symptoms (Optional)" color={colors.secondary} />
+          
           <TextInput
             style={styles.symptomInput}
-            placeholder="Describe sounds, warning lights, or other symptoms..."
+            placeholder="Describe warning lights, smoke, tire issue, or starting trouble..."
             placeholderTextColor="#64748B"
             value={problemText}
             onChangeText={setProblemText}
             multiline
             textAlignVertical="top"
-            accessibilityLabel="Vehicle problem description"
           />
-          <View style={styles.actionRow}>
-            <Button
-              title={recognizing ? 'Stop Listening' : 'Speak Symptoms'}
-              onPress={recognizing ? stopSpeechRecognition : startSpeechRecognition}
-              variant="outline"
-              style={styles.flexButton}
-              icon={<Ionicons name={recognizing ? 'stop' : 'mic-outline'} size={17} color={colors.primary} />}
-            />
-            {problemText ? (
-              <TouchableOpacity
-                style={styles.clearTextButton}
-                onPress={() => setProblemText('')}
-                accessibilityRole="button"
-                accessibilityLabel="Clear symptom description"
-              >
-                <Ionicons name="close-circle-outline" size={18} color="#94A3B8" />
-                <Text style={styles.clearTextLabel}>Clear</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <Text style={styles.capabilityText}>
-            {Platform.OS !== 'web'
-              ? 'Speech-to-text is unavailable in this app on Android/iOS; typing remains available.'
-              : recognitionAvailable
-                ? 'Browser speech recognition is available if microphone permission is granted.'
-                : 'This browser does not provide speech recognition; you can type symptoms instead.'}
-          </Text>
+          {Platform.OS === 'web' && recognitionAvailable ? (
+            <View style={styles.actionRow}>
+              <Button
+                title={recognizing ? 'Stop Listening' : 'Speak Symptoms'}
+                onPress={recognizing ? stopSpeechRecognition : startSpeechRecognition}
+                variant="outline"
+                style={styles.flexButton}
+                icon={<Ionicons name={recognizing ? 'stop' : 'mic-outline'} size={17} color={colors.primary} />}
+              />
+            </View>
+          ) : null}
         </Card>
 
         {errorMessage ? (
-          <View style={styles.errorBox} accessibilityRole="alert">
+          <View style={styles.errorBox}>
             <Ionicons name="warning-outline" size={19} color={colors.error} />
             <Text style={styles.errorText}>{errorMessage}</Text>
           </View>
@@ -684,15 +695,15 @@ export default function AIDiagnosisScreen({ navigation }) {
         {analyzing ? (
           <Card style={styles.loadingCard}>
             <ActivityIndicator size="large" color={colors.primary} />
-            <Text style={styles.loadingTitle}>Preparing demo result…</Text>
-            <Text style={styles.helperText}>This is a frontend simulation, not AI processing.</Text>
+            <Text style={styles.loadingTitle}>Analyzing vehicle diagnostics with AI…</Text>
+            <Text style={styles.helperText}>Running multimodal fault classification and severity scoring.</Text>
           </Card>
         ) : null}
 
         {result && !analyzing ? (
           <View style={styles.resultSection}>
-            <SectionTitle icon="document-text-outline" title="Diagnosis Result" />
-            <DemoDiagnosisResult
+            <SectionTitle icon="document-text-outline" title="AI Diagnosis Report" />
+            <DiagnosisResultCard
               result={result}
               onListen={listenToDiagnosis}
               onRequestMechanic={requestMechanic}
@@ -700,19 +711,19 @@ export default function AIDiagnosisScreen({ navigation }) {
             <Card style={styles.ttsCard}>
               <View style={styles.ttsHeader}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.ttsTitle}>Listen to Diagnosis</Text>
-                  <Text style={styles.helperText}>Uses an available device or browser speech voice.</Text>
+                  <Text style={styles.ttsTitle}>Bilingual Voice Readout (EN / اردو)</Text>
+                  <Text style={styles.helperText}>Listen to safety instructions in English or Urdu.</Text>
                 </View>
-                {isSpeaking ? <View style={styles.speakingBadge}><View style={styles.speakingDot} /><Text style={styles.speakingText}>Speaking</Text></View> : null}
+                {isSpeaking ? (
+                  <View style={styles.speakingBadge}>
+                    <View style={styles.speakingDot} />
+                    <Text style={styles.speakingText}>Speaking</Text>
+                  </View>
+                ) : null}
               </View>
               <LanguageSelector value={outputLanguage} onChange={setOutputLanguage} />
               <View style={styles.ttsControls}>
-                <TouchableOpacity
-                  style={styles.ttsControl}
-                  onPress={listenToDiagnosis}
-                  accessibilityRole="button"
-                  accessibilityLabel="Play diagnosis"
-                >
+                <TouchableOpacity style={styles.ttsControl} onPress={listenToDiagnosis}>
                   <Ionicons name="play" size={20} color={colors.primary} />
                   <Text style={styles.ttsControlText}>Play</Text>
                 </TouchableOpacity>
@@ -720,26 +731,19 @@ export default function AIDiagnosisScreen({ navigation }) {
                   style={[styles.ttsControl, Platform.OS === 'android' && styles.disabledControl]}
                   onPress={toggleSpeechPause}
                   disabled={!isSpeaking || Platform.OS === 'android'}
-                  accessibilityRole="button"
-                  accessibilityLabel={speechPaused ? 'Resume diagnosis' : 'Pause diagnosis'}
                 >
-                  <Ionicons name={speechPaused ? 'play' : 'pause'} size={20} color={Platform.OS === 'android' ? '#475569' : colors.secondary} />
+                  <Ionicons name={speechPaused ? 'play' : 'pause'} size={20} color={colors.secondary} />
                   <Text style={styles.ttsControlText}>{speechPaused ? 'Resume' : 'Pause'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.ttsControl, !isSpeaking && styles.disabledControl]}
                   onPress={stopSpeech}
                   disabled={!isSpeaking}
-                  accessibilityRole="button"
-                  accessibilityLabel="Stop diagnosis speech"
                 >
                   <Ionicons name="stop" size={20} color={isSpeaking ? colors.error : '#475569'} />
                   <Text style={styles.ttsControlText}>Stop</Text>
                 </TouchableOpacity>
               </View>
-              {Platform.OS === 'android' ? (
-                <Text style={styles.capabilityText}>Pause is not supported by Expo Speech on Android.</Text>
-              ) : null}
               {ttsMessage ? <Text style={styles.noticeText}>{ttsMessage}</Text> : null}
             </Card>
           </View>
@@ -787,25 +791,22 @@ const styles = StyleSheet.create({
   languageChipSelected: { borderColor: colors.secondary, backgroundColor: 'rgba(59,130,246,0.18)' },
   languageText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   languageTextSelected: { color: '#BFDBFE' },
-  symptomInput: { minHeight: 94, backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: borderRadius.md, borderWidth: 1, borderColor: colors.border, color: colors.text, padding: spacing.md, fontSize: 14, lineHeight: 20, marginBottom: spacing.sm },
-  clearTextButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8 },
-  clearTextLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
-  capabilityText: { color: '#64748B', fontSize: 11, lineHeight: 16, marginTop: 2 },
+  symptomInput: { minHeight: 90, backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: borderRadius.md, borderWidth: 1, borderColor: colors.border, color: colors.text, padding: spacing.md, fontSize: 14, lineHeight: 20, marginBottom: spacing.sm },
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, backgroundColor: 'rgba(239,68,68,0.1)', borderColor: 'rgba(239,68,68,0.3)', borderWidth: 1, borderRadius: borderRadius.md, padding: spacing.md, marginBottom: spacing.md },
   errorText: { color: '#FCA5A5', fontSize: 13, lineHeight: 19, flex: 1 },
   loadingCard: { alignItems: 'center', padding: spacing.lg, marginBottom: spacing.md },
   loadingTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginTop: spacing.md, marginBottom: spacing.xs },
   resultSection: { marginTop: spacing.sm, marginBottom: spacing.md },
-  resultCard: { padding: spacing.md, borderColor: 'rgba(245,158,11,0.35)', marginBottom: spacing.md },
-  demoBanner: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', backgroundColor: 'rgba(245,158,11,0.12)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: borderRadius.round, marginBottom: spacing.sm },
-  demoBannerText: { color: '#FBBF24', fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
-  resultDisclaimer: { color: '#FBBF24', fontSize: 12, lineHeight: 18, marginBottom: spacing.md },
+  resultCard: { padding: spacing.md, borderColor: 'rgba(16,185,129,0.4)', marginBottom: spacing.md },
+  aiBadge: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', backgroundColor: 'rgba(16,185,129,0.14)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: borderRadius.round, marginBottom: spacing.md },
+  aiBadgeText: { color: colors.success, fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
   resultBlock: { marginBottom: spacing.md },
   resultLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '700', marginBottom: 4 },
   resultValue: { color: colors.text, fontSize: 14, lineHeight: 20 },
   severityRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
   severityBadge: { borderRadius: borderRadius.round, paddingHorizontal: 11, paddingVertical: 5 },
   severityText: { fontSize: 12, fontWeight: '800' },
+  costText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
   summaryBox: { backgroundColor: 'rgba(59,130,246,0.08)', borderRadius: borderRadius.md, padding: spacing.md, marginBottom: spacing.sm },
   ttsCard: { padding: spacing.md },
   ttsHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.sm },

@@ -15,6 +15,7 @@ import ChatScreen from '../screens/driver/ChatScreen';
 import ServicesOfferedScreen from '../screens/mechanic/ServicesOfferedScreen';
 import ReviewsScreen from '../screens/mechanic/ReviewsScreen';
 import MechanicSettingsScreen from '../screens/mechanic/MechanicSettingsScreen';
+import FaceVerificationScreen from '../screens/auth/FaceVerificationScreen';
 import { useAuth } from '../context/AuthContext';
 
 const Tab = createBottomTabNavigator();
@@ -29,6 +30,7 @@ function MechanicHomeStack() {
       <Stack.Screen name="Tracking" component={MechanicTrackingScreen} />
       <Stack.Screen name="Chat" component={ChatScreen} />
       <Stack.Screen name="Verification" component={MechanicVerificationScreen} />
+      <Stack.Screen name="FaceVerification" component={FaceVerificationScreen} />
       <Stack.Screen name="ServicesOffered" component={ServicesOfferedScreen} />
       <Stack.Screen name="Reviews" component={ReviewsScreen} />
       <Stack.Screen name="MechanicSettings" component={MechanicSettingsScreen} />
@@ -40,9 +42,20 @@ export default function MechanicNavigator() {
   const { user } = useAuth();
 
   if (user?.role === 'MECHANIC' && user.verificationStatus !== 'APPROVED') {
+    if (!user.faceVerified) {
+      return (
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="FaceVerification" component={FaceVerificationScreen} />
+          <Stack.Screen name="Verification" component={MechanicVerificationScreen} />
+        </Stack.Navigator>
+      );
+    }
+
     return (
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         <Stack.Screen name="MechanicAccess" component={MechanicDashboard} />
+        <Stack.Screen name="Verification" component={MechanicVerificationScreen} />
+        <Stack.Screen name="FaceVerification" component={FaceVerificationScreen} />
       </Stack.Navigator>
     );
   }

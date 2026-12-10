@@ -2,6 +2,10 @@
 
 # dependencies
 node_modules/
+.jest-cache/
+.venv/
+__pycache__/
+*.py[cod]
 
 # Expo
 .expo/
@@ -47,3 +51,4 @@ serviceAccountKey.json
 /android
 
 backend/android/app/debug.keystore
+backend/uploads/

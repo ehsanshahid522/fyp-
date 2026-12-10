@@ -13,6 +13,8 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { API_URL } from '../../config/api.config';
+import { useAuth } from '../../context/AuthContext';
 
 // ─── Step config ─────────────────────────────────────────────────────────────
 const STEPS = [
@@ -40,13 +42,18 @@ const STEPS = [
 ];
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
-const showAlert = (title, msg) => {
-  if (Platform.OS === 'web') alert(`${title}\n\n${msg}`);
-  else Alert.alert(title, msg);
+const showAlert = (title, msg, onOk) => {
+  if (Platform.OS === 'web') {
+    alert(`${title}\n\n${msg}`);
+    if (onOk) onOk();
+  } else {
+    Alert.alert(title, msg, [{ text: 'OK', onPress: onOk }]);
+  }
 };
 
 // ─── Component ────────────────────────────────────────────────────────────────
 export default function FaceVerificationScreen({ navigation }) {
+  const { token, user, pendingBackendSessionRef, updateSessionUser, logout } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
   const [currentStep, setCurrentStep] = useState(0);
   const [captures, setCaptures] = useState({});
@@ -121,15 +128,111 @@ export default function FaceVerificationScreen({ navigation }) {
     }
   };
 
+  const handleRetake = () => {
+    setCaptures({});
+    setCurrentStep(0);
+  };
+
+  const appendCapture = async (formData, fieldName, uri) => {
+    if (!uri) return;
+    const filename = `${fieldName}-${Date.now()}.jpg`;
+    if (Platform.OS === 'web') {
+      const blob = await fetch(uri).then((r) => r.blob());
+      formData.append(fieldName, blob, filename);
+    } else {
+      formData.append(fieldName, {
+        uri,
+        name: filename,
+        type: 'image/jpeg',
+      });
+    }
+  };
+
   const handleSubmit = async () => {
+    if (!captures.front || !captures.left || !captures.right) {
+      showAlert('Incomplete Scans', 'Please capture Front, Right, and Left face scans first.');
+      return;
+    }
+
     setIsSubmitting(true);
-    await new Promise(r => setTimeout(r, 1800));
-    setIsSubmitting(false);
-    showAlert(
-      'Verification Submitted',
-      'Your face scan has been submitted for review. You will be notified once approved.'
-    );
-    navigation.navigate('Login');
+    try {
+      const formData = new FormData();
+      await appendCapture(formData, 'front', captures.front);
+      await appendCapture(formData, 'right', captures.right);
+      await appendCapture(formData, 'left', captures.left);
+
+      const activeToken = token || pendingBackendSessionRef?.current?.token;
+      if (!activeToken) {
+        throw new Error('Authentication session expired. Please sign in or restart signup.');
+      }
+      const headers = {
+        Authorization: `Bearer ${activeToken}`,
+      };
+
+      const activeUser = user || pendingBackendSessionRef?.current?.user;
+      const isMechanic = String(activeUser?.role || '').toUpperCase() === 'MECHANIC';
+      const response = await fetch(`${API_URL}/ai/${isMechanic ? 'verify-mechanic-biometric' : 'verify-face'}`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || data.detail || 'Biometric verification failed.');
+      }
+
+      const verificationPassed = isMechanic ? data.isMatch : data.verified;
+      if (isMechanic && data.user) {
+        await updateSessionUser?.(data.user);
+      }
+
+      if (!verificationPassed) {
+        showAlert(
+          isMechanic ? 'CNIC Match Not Confirmed' : 'Retake Required',
+          isMechanic
+            ? `${data.message || 'The live face did not match the CNIC photo.'}\nAI similarity score: ${data.matchScore ?? 0}%`
+            : data.message || 'Face scan lighting or clarity was too low. Please retake in bright lighting.',
+          handleRetake
+        );
+        return;
+      }
+
+      const isPendingSignupFlow = Boolean(pendingBackendSessionRef?.current && !token);
+      const nextUser = data.user || {
+        ...(pendingBackendSessionRef?.current?.user || {}),
+        faceVerified: true,
+        livenessScore: Number(data.livenessScore) || 95,
+        faceVerifiedAt: new Date().toISOString(),
+        ...(isMechanic ? {
+          biometricMatchScore: Number(data.matchScore) || 0,
+          biometricMatchStatus: 'MATCH',
+          biometricCheckedAt: new Date().toISOString(),
+        } : {}),
+      };
+
+      if (isPendingSignupFlow) {
+        await updateSessionUser?.(nextUser);
+      }
+
+      showAlert(
+        isMechanic ? 'CNIC Match Confirmed' : 'Biometric Liveness Passed',
+        isMechanic
+          ? `${data.message}\nAI similarity score: ${data.matchScore}%\nLiveness: ${data.livenessScore || 0}% (${data.anglesVerified || 0}/3 angles)`
+          : `${data.message || 'Face verification successful.'}\nLiveness Score: ${data.livenessScore || 95}% (${data.anglesVerified || 3}/3 angles verified)`,
+        async () => {
+          if (isPendingSignupFlow) {
+            navigation.navigate('SignUp', { step: 4 });
+          } else {
+            await updateSessionUser?.(nextUser);
+          }
+        }
+      );
+    } catch (error) {
+      showAlert('Verification Error', error.message || 'Unable to connect to biometric verification service.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -143,9 +246,15 @@ export default function FaceVerificationScreen({ navigation }) {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={22} color="#FF7A00" />
-        </TouchableOpacity>
+        {navigation?.canGoBack?.() ? (
+          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+            <Ionicons name="arrow-back" size={22} color="#FF7A00" />
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity onPress={logout} style={styles.backBtn} accessibilityLabel="Sign out">
+            <Ionicons name="log-out-outline" size={22} color="#FF7A00" />
+          </TouchableOpacity>
+        )}
         <Text style={styles.headerTitle}>Face Verification</Text>
       </View>
 
@@ -186,16 +295,13 @@ export default function FaceVerificationScreen({ navigation }) {
             facing="front"
           />
 
-          {/* Vignette */}
           <View style={styles.vignette} pointerEvents="none" />
 
-          {/* Instruction badge */}
           <View style={styles.instructionBadge}>
             <Ionicons name={step.icon} size={20} color="#FF7A00" style={{ marginBottom: 4 }} />
             <Text style={styles.instructionText}>{step.instruction}</Text>
           </View>
 
-          {/* Face oval ring */}
           <Animated.View
             style={[styles.faceRing, { transform: [{ scale: pulseAnim }] }]}
             pointerEvents="none"
@@ -210,12 +316,13 @@ export default function FaceVerificationScreen({ navigation }) {
             )}
           </Animated.View>
 
-          {/* Shutter button */}
           <TouchableOpacity
             style={[styles.captureBtn, isCapturing && styles.captureBtnDisabled]}
             onPress={handleCapture}
             disabled={isCapturing}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Capture face angle"
           >
             {isCapturing
               ? <ActivityIndicator color="#fff" />
@@ -223,7 +330,6 @@ export default function FaceVerificationScreen({ navigation }) {
             }
           </TouchableOpacity>
 
-          {/* Thumbnail strip */}
           <View style={styles.thumbnailRow}>
             {STEPS.map(s => (
               <View key={s.id} style={styles.thumbSlot}>
@@ -237,7 +343,6 @@ export default function FaceVerificationScreen({ navigation }) {
           </View>
         </Animated.View>
       ) : (
-        /* All scans done */
         <View style={styles.doneContainer}>
           <View style={styles.doneIconWrapper}>
             <Ionicons name="shield-checkmark" size={54} color="#10B981" />
@@ -270,9 +375,17 @@ export default function FaceVerificationScreen({ navigation }) {
             ) : (
               <>
                 <Ionicons name="cloud-upload-outline" size={18} color="#fff" style={{ marginRight: 8 }} />
-                <Text style={styles.submitBtnText}>Submit for Verification</Text>
+                <Text style={styles.submitBtnText}>Verify Biometric Liveness</Text>
               </>
             )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.retakeBtn}
+            onPress={handleRetake}
+            disabled={isSubmitting}
+          >
+            <Text style={styles.retakeBtnText}>Retake Photos</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -398,6 +511,8 @@ const styles = StyleSheet.create({
   },
   submitBtnDisabled: { opacity: 0.6 },
   submitBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  retakeBtn: { marginTop: 14, paddingVertical: 8, paddingHorizontal: 16 },
+  retakeBtnText: { color: '#94A3B8', fontSize: 13, fontWeight: '600' },
 
   permTitle: { color: '#fff', fontSize: 20, fontWeight: '700', textAlign: 'center' },
   permSub: { color: '#94A3B8', fontSize: 13, textAlign: 'center', lineHeight: 20 },

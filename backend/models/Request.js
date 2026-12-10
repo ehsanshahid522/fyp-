@@ -10,7 +10,7 @@ const requestSchema = new mongoose.Schema({
   driverId: { type: String, required: true },
   serviceType: { type: String, required: true },
   location: { type: mongoose.Schema.Types.Mixed, required: true },
-  vehicleDetails: { type: String, default: '' },
+  vehicleDetails: { type: mongoose.Schema.Types.Mixed, default: '' },
   notes: { type: String, default: '' },
   status: {
     type: String,
@@ -19,7 +19,15 @@ const requestSchema = new mongoose.Schema({
   },
   mechanicId: { type: String, default: null },
   mechanicName: { type: String, default: null },
+  mechanicLocation: {
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
+    updatedAt: { type: Date },
+  },
   cost: { type: String, default: null },
+  securityFee: { type: Number, default: 0 },
+  totalAmount: { type: Number, default: 0 },
+  paymentStatus: { type: String, enum: ['UNPAID', 'PAID'], default: 'UNPAID' },
   createdAt: { type: String, default: () => new Date().toISOString() },
   updatedAt: { type: String, default: () => new Date().toISOString() },
   completedAt: { type: String, default: null }

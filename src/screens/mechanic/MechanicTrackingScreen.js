@@ -2,11 +2,20 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert,
 } from 'react-native';
+import * as Location from 'expo-location';
 import { ScreenWrapper } from '../../components/ScreenWrapper';
 import { Header } from '../../components/Header';
+import {
+  GeoapifyMapView,
+  Marker,
+  Polyline,
+  isNativeMapAvailable,
+} from '../../components/GeoapifyMapView';
+import { useDrivingRoute } from '../../hooks/useDrivingRoute';
 import { colors, typography, spacing, borderRadius } from '../../theme/theme';
 import { API_URL } from '../../config/api.config';
 import { useAuth } from '../../context/AuthContext';
+import { useSocket } from '../../context/SocketContext';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 const getStatusLabel = (status) => {
@@ -57,11 +66,42 @@ export default function MechanicTrackingScreen({ route, navigation }) {
   const requestId = route?.params?.requestId;
   const demoRequest = route?.params?.isDemoRequest ? route.params.request : null;
   const { token, isLoading: authLoading } = useAuth();
+  const { startCall, joinRequest } = useSocket();
 
   const [request, setRequest] = useState(demoRequest || null);
   const [loading, setLoading] = useState(!demoRequest);
   const [error, setError] = useState('');
   const [updating, setUpdating] = useState(false);
+
+  useEffect(() => {
+    if (requestId) joinRequest(requestId);
+  }, [joinRequest, requestId]);
+
+  const rawCustomerLat = request?.location?.latitude ?? request?.location?.lat;
+  const rawCustomerLng = request?.location?.longitude ?? request?.location?.lng;
+  const customerCoord = (
+    Number.isFinite(Number(rawCustomerLat))
+    && Number.isFinite(Number(rawCustomerLng))
+  )
+    ? { latitude: Number(rawCustomerLat), longitude: Number(rawCustomerLng) }
+    : null;
+
+  const hasRealMechanicCoord = (
+    Number.isFinite(Number(request?.mechanicLocation?.latitude))
+    && Number.isFinite(Number(request?.mechanicLocation?.longitude))
+  );
+  const mechanicCoord = hasRealMechanicCoord
+    ? {
+        latitude: Number(request.mechanicLocation.latitude),
+        longitude: Number(request.mechanicLocation.longitude),
+      }
+    : null;
+
+  const {
+    coordinates: routeCoordinates,
+    distanceText: routeDistanceText,
+    etaText: routeEtaText,
+  } = useDrivingRoute(mechanicCoord, customerCoord, Boolean(customerCoord && mechanicCoord));
 
   const fetchTracking = useCallback(async () => {
     if (demoRequest) {
@@ -99,6 +139,76 @@ export default function MechanicTrackingScreen({ route, navigation }) {
   useEffect(() => {
     if (!authLoading) fetchTracking();
   }, [authLoading, fetchTracking]);
+
+  const trackingStatus = String(request?.status || '').toUpperCase();
+  const shouldShareLocation = ['ACCEPTED', 'IN_PROGRESS'].includes(trackingStatus);
+
+  useEffect(() => {
+    if (!requestId || !token || !shouldShareLocation || demoRequest) return undefined;
+
+    let active = true;
+    let locationSubscription;
+
+    const startLocationUpdates = async () => {
+      try {
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (!active) return;
+        if (permission.status !== 'granted') {
+          setError('Location permission is required to share your live position with the driver.');
+          return;
+        }
+
+        const subscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.High,
+            timeInterval: 5000,
+            distanceInterval: 10,
+          },
+          async ({ coords }) => {
+            if (!active) return;
+            try {
+              const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/location`, {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                  latitude: coords.latitude,
+                  longitude: coords.longitude,
+                }),
+              });
+              const data = await response.json();
+              if (!response.ok || !data.request) {
+                throw new Error(data.message || 'Unable to share your current location.');
+              }
+              if (active) {
+                setRequest((current) => ({ ...current, ...data.request }));
+                setError('');
+              }
+            } catch (locationError) {
+              if (active) setError(locationError.message || 'Unable to share your live location.');
+            }
+          },
+        );
+        if (!active) {
+          subscription.remove();
+          return;
+        }
+        locationSubscription = subscription;
+      } catch (locationError) {
+        if (active) {
+          setError(locationError.message || 'Unable to start live location sharing.');
+        }
+      }
+    };
+
+    startLocationUpdates();
+    return () => {
+      active = false;
+      locationSubscription?.remove();
+    };
+  }, [demoRequest, requestId, shouldShareLocation, token]);
 
   const updateServiceStatus = async (nextStatus) => {
     if (!requestId) {
@@ -226,29 +336,75 @@ export default function MechanicTrackingScreen({ route, navigation }) {
               <Text style={styles.mapTitle}>Route Overview</Text>
             </View>
             <View style={styles.demoMapBadge}>
-              <Text style={styles.demoMapText}>DEMO MAP</Text>
+              <Text style={styles.demoMapText}>
+                {isNativeMapAvailable && customerCoord ? 'GEOAPIFY MAP' : isDemo ? 'DEMO MAP' : 'ADDRESS ONLY'}
+              </Text>
             </View>
           </View>
-          <View style={styles.mapArea}>
-            <View style={styles.mapGrid} />
-            <View style={styles.roadOne} />
-            <View style={styles.roadTwo} />
-            <View style={styles.routeLine} />
-            <View style={[styles.mapMarker, styles.mechanicMarker]}>
-              <Ionicons name="construct" size={17} color={colors.white} />
+          {isNativeMapAvailable && customerCoord ? (
+            <View style={styles.mapArea}>
+              <GeoapifyMapView
+                style={styles.nativeMap}
+                region={{
+                  latitude: customerCoord.latitude,
+                  longitude: customerCoord.longitude,
+                  latitudeDelta: 0.025,
+                  longitudeDelta: 0.025,
+                }}
+              >
+                {Marker && (
+                  <Marker
+                    coordinate={customerCoord}
+                    title="Customer Pickup"
+                    description={location}
+                    pinColor={colors.primary}
+                  />
+                )}
+                {mechanicCoord && Marker && (
+                  <Marker
+                    coordinate={mechanicCoord}
+                    title="Mechanic"
+                    description={hasRealMechanicCoord ? 'Live location' : 'Estimated position'}
+                    pinColor={colors.secondary}
+                  />
+                )}
+                {Polyline && routeCoordinates.length > 1 && (
+                  <Polyline
+                    coordinates={routeCoordinates}
+                    strokeColor={colors.primary}
+                    strokeWidth={4}
+                  />
+                )}
+              </GeoapifyMapView>
             </View>
-            <View style={[styles.mapMarker, styles.customerMarker]}>
-              <Ionicons name="location" size={18} color={colors.white} />
+          ) : (
+            <View style={styles.mapArea}>
+              <View style={styles.mapGrid} />
+              <View style={styles.roadOne} />
+              <View style={styles.roadTwo} />
+              <View style={styles.routeLine} />
+              <View style={[styles.mapMarker, styles.mechanicMarker]}>
+                <Ionicons name="construct" size={17} color={colors.white} />
+              </View>
+              <View style={[styles.mapMarker, styles.customerMarker]}>
+                <Ionicons name="location" size={18} color={colors.white} />
+              </View>
+              <View style={styles.mechanicLabel}>
+                <Text style={styles.markerLabelText}>
+                  {hasRealMechanicCoord ? 'Mechanic · live GPS' : 'Waiting for mechanic GPS'}
+                </Text>
+              </View>
+              <View style={styles.customerLabel}>
+                <Text style={styles.markerLabelText}>
+                  {customerCoord ? `${customerCoord.latitude.toFixed(4)}, ${customerCoord.longitude.toFixed(4)}` : 'Customer · address only'}
+                </Text>
+              </View>
             </View>
-            <View style={styles.mechanicLabel}>
-              <Text style={styles.markerLabelText}>Mechanic · location unavailable</Text>
-            </View>
-            <View style={styles.customerLabel}>
-              <Text style={styles.markerLabelText}>Customer · address only</Text>
-            </View>
-          </View>
+          )}
           <Text style={styles.mapDisclaimer}>
-            Illustrative map only. GPS, live positions, and turn-by-turn routing are not connected.
+            {customerCoord
+              ? 'Powered by Geoapify tiles and driving route calculation.'
+              : 'Customer coordinates unavailable for this request; showing address summary only.'}
           </Text>
         </View>
 
@@ -258,16 +414,20 @@ export default function MechanicTrackingScreen({ route, navigation }) {
               <Ionicons name="resize-outline" size={18} color={colors.secondary} />
             </View>
             <Text style={styles.metricCaption}>DISTANCE</Text>
-            <Text style={styles.metricValue}>{isDemo ? '3.2 km' : 'Not available'}</Text>
-            {isDemo && <Text style={styles.metricDemo}>Demo value</Text>}
+            <Text style={styles.metricValue}>
+              {routeDistanceText || (isDemo ? '3.2 km' : 'Not available')}
+            </Text>
+            {!routeDistanceText && isDemo && <Text style={styles.metricDemo}>Demo value</Text>}
           </View>
           <View style={styles.metricCard}>
             <View style={styles.metricIcon}>
               <Ionicons name="time-outline" size={18} color={colors.primary} />
             </View>
             <Text style={styles.metricCaption}>EST. ARRIVAL</Text>
-            <Text style={styles.metricValue}>{isDemo ? '12 min' : 'Not available'}</Text>
-            {isDemo && <Text style={styles.metricDemo}>Demo value</Text>}
+            <Text style={styles.metricValue}>
+              {routeEtaText || (isDemo ? '12 min' : 'Not available')}
+            </Text>
+            {!routeEtaText && isDemo && <Text style={styles.metricDemo}>Demo value</Text>}
           </View>
         </View>
 
@@ -302,15 +462,24 @@ export default function MechanicTrackingScreen({ route, navigation }) {
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.communicationButton, styles.callButton]}
-              onPress={() => Alert.alert(
-                'Calling unavailable',
-                'Voice calling is not connected in this app yet.'
-              )}
+              onPress={() => {
+                const activeRequestId = request.id || requestId;
+                const result = startCall(
+                  activeRequestId,
+                  request.driverId || request.driver?.id,
+                  request.driverName || 'Customer',
+                );
+                if (!result.success) {
+                  Alert.alert('Call unavailable', result.message);
+                  return;
+                }
+                navigation.navigate('Call');
+              }}
               activeOpacity={0.8}
               accessibilityRole="button"
             >
               <Ionicons name="call-outline" size={18} color={colors.text} />
-              <Text style={styles.callText}>Call unavailable</Text>
+              <Text style={styles.callText}>Call</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -489,6 +658,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#DDE8E4',
     position: 'relative',
+  },
+  nativeMap: {
+    flex: 1,
   },
   mapGrid: {
     ...StyleSheet.absoluteFillObject,
