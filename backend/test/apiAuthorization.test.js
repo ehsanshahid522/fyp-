@@ -38,6 +38,7 @@ const uploadDirectory = path.join(__dirname, '..', 'uploads');
 let lastRequestUpdateFilter;
 
 const matches = (record, filter) => Object.entries(filter).every(([key, value]) => {
+  if (value && Object.hasOwn(value, '$ne')) return ![record[key]].flat().includes(value.$ne);
   if (value && typeof value === 'object' && Array.isArray(value.$in)) {
     return value.$in.includes(record[key]);
   }
@@ -51,6 +52,8 @@ const query = (value) => ({
   then: (resolve, reject) => Promise.resolve(value).then(resolve, reject),
 });
 
+const originalUserFind = User.find;
+User.find = (filter) => query(users.filter((user) => matches(user, filter)));
 User.findOne = (filter) => query(users.find((user) => matches(user, filter)) || null);
 Request.find = (filter) => query(requests.filter((request) => matches(request, filter)));
 Request.findOne = async (filter) => requests.find((request) => matches(request, filter)) || null;
@@ -127,6 +130,7 @@ after(async () => {
     })
   )));
   User.findOne = originalMethods.userFindOne;
+  User.find = originalUserFind;
   Request.find = originalMethods.requestFind;
   Request.findOne = originalMethods.requestFindOne;
   Request.findOneAndUpdate = originalMethods.requestFindOneAndUpdate;
@@ -323,17 +327,19 @@ test('mechanic verification documents require files and remain admin-only', asyn
   const form = new FormData();
   const appendPng = (field, filename) => form.append(
     field,
-    new Blob(['test image bytes'], { type: 'image/png' }),
+    new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' }),
     filename,
   );
   appendPng('cnicFront', 'front.png');
   appendPng('cnicBack', 'back.png');
+  appendPng('license', 'licence.png');
+  appendPng('utilityBill', 'bill.png');
   for (let index = 0; index < 5; index += 1) {
     appendPng('workshopPics', `workshop-${index + 1}.png`);
   }
   form.append(
     'policeCert',
-    new Blob(['test certificate bytes'], { type: 'application/pdf' }),
+    new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
     'certificate.pdf',
   );
 
@@ -349,6 +355,8 @@ test('mechanic verification documents require files and remain admin-only', asyn
   uploadedFilenames.push(
     uploadBody.documents.cnicFront,
     uploadBody.documents.cnicBack,
+    uploadBody.documents.license,
+    uploadBody.documents.utilityBill,
     ...uploadBody.documents.workshopPics,
     uploadBody.documents.policeCert,
   );
@@ -360,7 +368,7 @@ test('mechanic verification documents require files and remain admin-only', asyn
     { headers: { Authorization: `Bearer ${adminToken}` } },
   );
   assert.equal(documentResponse.status, 200);
-  assert.equal(await documentResponse.text(), 'test image bytes');
+  assert.equal(Buffer.from(await documentResponse.arrayBuffer()).toString('hex'), '89504e470d0a1a0a');
 
   const driver = addUser({ id: 'driver-docs-1', role: 'DRIVER' });
   const deniedResponse = await fetch(
@@ -515,6 +523,7 @@ test('acceptance uses an atomic unassigned-pending filter', async () => {
     id: 'request-1',
     status: 'PENDING',
     mechanicId: null,
+    declinedBy: { $ne:'mechanic-1' },
   });
   assert.equal(request.mechanicId, 'mechanic-1');
   assert.equal(request.status, 'ACCEPTED');
@@ -673,7 +682,8 @@ test('driver-to-mechanic request lifecycle completes and accepts driver feedback
   );
   assert.equal(paymentConfirmation.status, 200);
   assert.equal(paymentConfirmation.body.success, true);
-  assert.equal(paymentConfirmation.body.request.paymentStatus, 'PAID');
+  assert.equal(paymentConfirmation.body.request.paymentStatus, 'UNPAID');
+  assert.ok(paymentConfirmation.body.request.driverPaidAt);
 
   const feedback = await requestAs('POST', '/feedback', tokenFor('driver-1', 'DRIVER'), {
     requestId,
@@ -707,7 +717,7 @@ test('only the requesting driver can confirm payment for a completed request', a
   assert.equal(requests[0].paymentStatus, 'UNPAID');
 });
 
-test('POST confirm-payment alias marks a completed request paid', async () => {
+test('POST confirm-payment records the driver report pending a mechanic receipt', async () => {
   addUser({ id: 'driver-1', role: 'DRIVER' });
   addRequest({ driverId: 'driver-1', status: 'COMPLETED', paymentStatus: 'UNPAID' });
 
@@ -719,7 +729,8 @@ test('POST confirm-payment alias marks a completed request paid', async () => {
 
   assert.equal(response.status, 200);
   assert.equal(response.body.success, true);
-  assert.equal(response.body.request.paymentStatus, 'PAID');
+  assert.equal(response.body.request.paymentStatus, 'UNPAID');
+  assert.ok(response.body.request.driverPaidAt);
 });
 
 test('payment confirmation rejects requests that are not completed', async () => {
@@ -750,8 +761,9 @@ test('payment confirmation is idempotent for a request already marked paid', asy
   assert.equal(response.body.request.paymentStatus, 'PAID');
 });
 
-test('profile updates cannot change the phone without phone verification', async () => {
+test('profile updates protect a previously linked number', async () => {
   const user = addUser({ id: 'driver-1', role: 'DRIVER' });
+  user.firebasePhone = user.phone;
   const response = await requestAs(
     'PATCH',
     '/profile',
@@ -800,7 +812,7 @@ test('document upload requires the complete mechanic document set', async () => 
     { documents: ['license.jpg'] },
   );
   assert.equal(response.status, 400);
-  assert.match(response.body.message, /CNIC front and back, five workshop photos/);
+  assert.match(response.body.message, /CNIC front and back, a driving licence, a utility bill, five workshop photos/);
 });
 
 test('wallet top-up remains unavailable without a payment provider', async () => {

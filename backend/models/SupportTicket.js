@@ -10,6 +10,8 @@ const supportTicketSchema = new mongoose.Schema({
   userId:    { type: String, required: true },
   userEmail: { type: String, default: '' },
   userName:  { type: String, default: '' },
+  subject: { type: String, default: '' },
+  category: { type: String, default: 'General' },
   message:   { type: String, required: true },
   status:    { type: String, enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED'], default: 'OPEN' },
   createdAt: { type: String, default: () => new Date().toISOString() },

@@ -11,7 +11,7 @@ const validUser = (overrides = {}) => new User({
   ...overrides,
 });
 
-test('User requires fullName, email, phone, password, and role', async () => {
+test('User requires fullName, email, password, and role', async () => {
   const user = new User({});
   let error;
   try {
@@ -20,9 +20,15 @@ test('User requires fullName, email, phone, password, and role', async () => {
     error = validationError;
   }
 
-  for (const field of ['fullName', 'email', 'phone', 'password', 'role']) {
+  for (const field of ['fullName', 'email', 'password', 'role']) {
     assert.equal(Boolean(error?.errors[field]), true);
   }
+});
+
+test('A verified email account needs no phone number', async () => {
+  const user=validUser({phone:undefined,emailVerified:true});
+  await user.validate();
+  assert.equal(user.phone,'');
 });
 
 test('User rejects an invalid role', async () => {
@@ -43,9 +49,9 @@ test('User normalizes email to lowercase and trims whitespace', () => {
   assert.equal(user.email, 'test.user@example.invalid');
 });
 
-test('User defaults mechanic verification to APPROVED by schema', () => {
+test('User defaults mechanic verification to PENDING by schema', () => {
   const mechanic = validUser({ role: 'MECHANIC' });
-  assert.equal(mechanic.verificationStatus, 'APPROVED');
+  assert.equal(mechanic.verificationStatus, 'PENDING');
 });
 
 test('User serialization removes password and internal Firebase fields', () => {

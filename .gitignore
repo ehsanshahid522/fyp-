@@ -47,8 +47,9 @@ serviceAccountKey.json
 *.tsbuildinfo
 
 # generated native folders
-/ios
-/android
+/frontend/ios
+/frontend/android
 
-backend/android/app/debug.keystore
 backend/uploads/
+backend/.firebase/
+backend/firebase-debug*.log

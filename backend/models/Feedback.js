@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const mongoose = require('mongoose');
 
 const feedbackSchema = new mongoose.Schema({
@@ -5,9 +6,9 @@ const feedbackSchema = new mongoose.Schema({
     type: String,
     required: true,
     unique: true,
-    default: () => 'FB-' + Date.now()
+    default: () => 'FB-' + randomUUID()
   },
-  requestId: { type: String, required: true },
+  requestId: { type: String, required: true, unique: true },
   mechanicId: { type: String, required: true },
   driverId: { type: String, required: true },
   rating: { type: Number, required: true, min: 1, max: 5 },

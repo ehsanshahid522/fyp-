@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const mongoose = require('mongoose');
 
 const requestSchema = new mongoose.Schema({
@@ -5,13 +6,16 @@ const requestSchema = new mongoose.Schema({
     type: String,
     required: true,
     unique: true,
-    default: () => 'SR-' + Date.now()
+    default: () => 'SR-' + randomUUID()
   },
   driverId: { type: String, required: true },
   serviceType: { type: String, required: true },
   location: { type: mongoose.Schema.Types.Mixed, required: true },
   vehicleDetails: { type: mongoose.Schema.Types.Mixed, default: '' },
   notes: { type: String, default: '' },
+  attachments: {type:[{_id:false,mime:String,data:Buffer}],select:false,default:undefined},
+  photoCount: {type:Number,default:0},
+  voiceIncluded: {type:Boolean,default:false},
   status: {
     type: String,
     enum: ['PENDING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],
@@ -25,8 +29,17 @@ const requestSchema = new mongoose.Schema({
     updatedAt: { type: Date },
   },
   cost: { type: String, default: null },
+  repairCharge: Number,
+  distanceCharge: Number,
+  repairSummary: String,
+  driverPaidAt: Date,
+  receivedAt: Date,
+  arrivedAt: Date,
+  declinedBy: { type: [String], select: false, default: undefined },
   securityFee: { type: Number, default: 0 },
   totalAmount: { type: Number, default: 0 },
+  sandboxTracker: { type: String, select: false },
+  sandboxVerified: { type: Boolean, default: false },
   paymentStatus: { type: String, enum: ['UNPAID', 'PAID'], default: 'UNPAID' },
   createdAt: { type: String, default: () => new Date().toISOString() },
   updatedAt: { type: String, default: () => new Date().toISOString() },
@@ -37,6 +50,9 @@ const requestSchema = new mongoose.Schema({
 
 requestSchema.set('toJSON', {
   transform: (doc, ret) => {
+    delete ret.attachments;
+    delete ret.declinedBy;
+    delete ret.sandboxTracker;
     delete ret._id;
     delete ret.__v;
     return ret;

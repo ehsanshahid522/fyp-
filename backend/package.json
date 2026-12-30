@@ -5,20 +5,23 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.test.js test/unit/*.unit.test.js"
+    "smtp:check": "node scripts/checkSmtp.js",
+    "test": "node --test test/*.test.js test/unit/*.unit.test.js",
+    "test:firebase": "firebase emulators:exec --only auth --project demo-roadrescue \"node --test test/firebase.integration.cjs\"",
+    "demo:android": "npx --yes firebase-tools@14.22.0 emulators:exec --only auth --project demo-roadrescue \"node scripts/demo.cjs --android\"",
+    "demo": "npx --yes firebase-tools@14.22.0 emulators:exec --only auth --project demo-roadrescue \"node scripts/demo.cjs\""
   },
   "dependencies": {
+    "@sfpy/node-core": "0.4.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",
-    "expo": "~56.0.7",
     "express": "^4.19.2",
     "firebase-admin": "^14.5.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.7.0",
     "multer": "^2.5.0",
-    "react": "19.2.3",
-    "react-native": "0.85.3",
+    "nodemailer": "11.4.1",
     "socket.io": "^4.8.4"
   }
 }

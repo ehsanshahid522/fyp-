@@ -31,7 +31,7 @@ describe('User Model Schema Validation', () => {
     assert.equal(user.isActive, true);
   });
 
-  test('valid mechanic defaults verificationStatus to APPROVED in model schema', async () => {
+  test('valid mechanic defaults verificationStatus to PENDING in model schema', async () => {
     const mechanic = new User({
       fullName: 'Mechanic Tariq',
       email: 'tariq@example.com',
@@ -42,16 +42,17 @@ describe('User Model Schema Validation', () => {
     const err = await validateDoc(mechanic);
     assert.equal(err, null);
     assert.equal(mechanic.role, 'MECHANIC');
+    assert.equal(mechanic.verificationStatus, 'PENDING');
   });
 
-  test('missing required fields (fullName, email, password, phone, role) fails validation', async () => {
+  test('missing required fields (fullName, email, password, role) fails validation', async () => {
     const emptyUser = new User({});
     const err = await validateDoc(emptyUser);
     assert.ok(err, 'Expected validation error for empty user');
     assert.ok(err.errors.fullName, 'Expected error for missing fullName');
     assert.ok(err.errors.email, 'Expected error for missing email');
     assert.ok(err.errors.password, 'Expected error for missing password');
-    assert.ok(err.errors.phone, 'Expected error for missing phone');
+    assert.equal(err.errors.phone, undefined, 'Phone is optional for email signup');
     assert.ok(err.errors.role, 'Expected error for missing role');
   });
 
